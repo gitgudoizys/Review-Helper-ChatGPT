@@ -58,6 +58,8 @@ unchanged in this branch, so its existing procedural CLI workflows remain
 available. The desktop app is additive and does not import or execute the CLI
 at startup.
 
+The regression suite also parses the included Anime.txt archive and listexample.txt track sample, alongside synthetic Unicode/table fixtures.
+
 ## Safety notes
 
 - File renaming is preview-only until you press **Apply safe renames** and confirm.
