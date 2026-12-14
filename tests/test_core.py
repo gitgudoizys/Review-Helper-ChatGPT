@@ -44,7 +44,7 @@ class DatabaseTests(unittest.TestCase):
 
     def test_review_category_comparison(self):
         old = "=== Season 1 ===\nMain: 8.0 / 10\nCharacters: 9.0 / 10"
-        new = "=== Season 1 ===\nMain: 8.5 / 10\nCharacters: 7.5 / 10"
+        new = "=== Season 1 ===\nMain: 8.5 / 10\nCharacters: 8.5 / 10"
         differences = core.compare_review_categories(old, new, 1.0)
         self.assertEqual(len(differences), 2)
         self.assertEqual(differences[0]["delta"], 0.5)
