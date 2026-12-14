@@ -471,17 +471,19 @@ def mvp_in_range(start, end):
 
 def bingeability(bfactor):
     if 0.1 > bfactor:
-        binge = f'Bingeability: No data'
-    if 0.1 < bfactor <= 2.5:
-        binge = f'Bingeability: None'
-    elif 2.5 < bfactor < 3.5:
+        binge = f'Bingeability: Non-existent'
+    if 0.1 <= bfactor <= 1:
+        binge = f'Bingeability: Extremely Low'
+    elif 1 < bfactor <= 1.9:
         binge = f'Bingeability: Low'
-    elif 3.5 <= bfactor < 5:
+    elif 1.9 < bfactor < 3.5:
         binge = f'Bingeability: Moderate'
-    elif 8 > bfactor > 5:
+    elif 3.5 <= bfactor <= 5:
         binge = f'Bingeability: High'
-    elif bfactor > 8:
-        binge = f'Bingeability: Infinite'
+    elif 5 < bfactor < 8:
+        binge = f'Bingeability: Extremely High'
+    elif bfactor >= 8:
+        binge = f'Bingeability: Ludicruous'
     return binge
 def calculate_rewatchability_with_dates(newestwatch, currenddate, watches):
     # Extract scores and dates
