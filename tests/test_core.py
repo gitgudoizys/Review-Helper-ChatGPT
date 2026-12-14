@@ -106,6 +106,22 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(plan[0].status, "Skipped: destination exists")
             self.assertEqual(destination.read_bytes(), b"existing")
 
+    def test_actual_anime_database_archive(self):
+        archive = Path(__file__).resolve().parents[1] / "Anime.txt"
+        database = core.load_database(archive)
+        self.assertGreater(len(database), 0)
+        self.assertIn("Vinland Saga", database)
+        self.assertTrue(any(row.get("Installment") == "Average" for row in database["Vinland Saga"]))
+        music_text = "\\n".join(row.get("Music", "") for row in database["Vinland Saga"])
+        self.assertIsInstance(music_text, str)
+
+    def test_actual_listexample_music_file(self):
+        example = Path(__file__).resolve().parents[1] / "listexample.txt"
+        tracks, warnings = core.parse_music_list(example.read_text(encoding="utf-8-sig"), "YouTube")
+        self.assertGreater(len(tracks), 0)
+        self.assertTrue(any("菅野よう子" in track.artist for track in tracks))
+        self.assertTrue(any("Dance of curse" in track.title for track in tracks))
+
 
 if __name__ == "__main__":
     unittest.main()
