@@ -1042,8 +1042,20 @@ class ReviewHelperApp(tk.Tk):
             text="Episode-by-episode positive / negative aspect marks, grouped by the current installment boundaries.",
             style="PanelMuted.TLabel",
         ).pack(anchor="w", pady=(0, 8))
-        self.live_analysis_aspects = self._make_text(aspects_page, height=20)
-        self.live_analysis_aspects.pack(fill="both", expand=True)
+        aspect_columns = ("episode", *core.SHORT_CATEGORIES)
+        aspect_headings = ("Episode", *core.SHORT_CATEGORIES)
+        aspect_widths = (230, *(76 for _ in core.SHORT_CATEGORIES))
+        self.live_analysis_aspects = self._tree(
+            aspects_page, aspect_columns, aspect_headings, aspect_widths,
+        )
+        self.live_analysis_aspects.tag_configure(
+            "section", background=PANEL_ALT, foreground=ACCENT,
+            font=("Segoe UI Semibold", 9),
+        )
+        self.live_analysis_aspects.tag_configure(
+            "total", background="#263852", foreground=TEXT,
+            font=("Segoe UI Semibold", 9),
+        )
 
         window.protocol("WM_DELETE_WINDOW", self._close_live_analysis)
         self._refresh_studio_analysis()
@@ -1111,9 +1123,19 @@ class ReviewHelperApp(tk.Tk):
             and self.live_analysis_aspects is not None
             and self.live_analysis_aspects.winfo_exists()
         ):
-            aspects = core.format_aspects_table(tag_text, aspect_boundaries or [], aspect_names)
-            self.live_analysis_aspects.delete("1.0", "end")
-            self.live_analysis_aspects.insert("1.0", aspects)
+            for item in self.live_analysis_aspects.get_children():
+                self.live_analysis_aspects.delete(item)
+            aspect_rows = core.build_aspects_table_rows(
+                tag_text, aspect_boundaries or [], aspect_names,
+            )
+            for kind, values in aspect_rows:
+                self.live_analysis_aspects.insert(
+                    "", "end", values=values, tags=(kind,),
+                )
+            if not aspect_rows:
+                self.live_analysis_var.set(
+                    "Build the review table to create installment boundaries, then episode aspect marks will appear in this grid."
+                )
 
         if not has_live_window:
             return
@@ -1121,10 +1143,10 @@ class ReviewHelperApp(tk.Tk):
         tab = self.studio_tabs.tab(self.studio_tabs.select(), "text") if self.studio_tabs.select() else "Review"
         show_tags = force_tags or tab == "Episode tags & MVPs"
 
-        if (
-            not show_tags and tab == "Review" and selected is not None
-            and selected.get("Installment") == "Average"
-        ):
+        if not show_tags and tab == "Review" and selected is not None:
+            # Compare whichever installment is currently being edited. Average
+            # reviews can contain several season sections; individual season
+            # reviews can be compared too when they contain a section heading.
             review = str(selected.get("Review", ""))
             parsed = core.parse_review_categories(review)
             if not parsed:
