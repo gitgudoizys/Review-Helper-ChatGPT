@@ -63,6 +63,7 @@ class ReviewHelperApp(tk.Tk):
         self.live_analysis_window: tk.Toplevel | None = None
         self.live_analysis_notebook: ttk.Notebook | None = None
         self.live_analysis_aspects_page: ttk.Frame | None = None
+        self._studio_loaded_row_index: int | None = None
         self._analysis_after_id = None
         self._studio_loading = False
         self._history_state_loaded = False
@@ -444,7 +445,10 @@ class ReviewHelperApp(tk.Tk):
         return text
 
     def _build_studio(self) -> None:
-        self._page_intro("Review studio", "Write the review here. Draft fields autosave, and archive analysis updates while you type.")
+        # A freshly rebuilt Studio has no loaded editor row yet. Do not write
+        # blank widgets back over the previously selected installment.
+        self._studio_loaded_row_index = None
+        self._page_intro("Review studio", "Write reviews and episode markers together. Drafts autosave as you switch installments.")
         form = ttk.Frame(self.content, style="Panel.TFrame", padding=14)
         form.pack(fill="x", pady=(0, 10))
         fields = ttk.Frame(form, style="Panel.TFrame")
@@ -459,16 +463,21 @@ class ReviewHelperApp(tk.Tk):
         controls = ttk.Frame(form, style="Panel.TFrame")
         controls.pack(fill="x", pady=(10, 0))
         ttk.Button(
-            controls, text="Calculate & build review table",
+            controls, text="Create / Update Table",
             style="Accent.TButton", command=self._generate_studio,
         ).pack(side="left")
         ttk.Button(
-            controls, text="Open Live Analysis…", command=self._show_live_analysis,
+            controls, text="Save Table…", command=self._export_studio,
         ).pack(side="left", padx=(8, 0))
-        ttk.Label(
-            controls, text="Averages and installment breakdowns preview live as you edit the scores.",
-            style="PanelMuted.TLabel",
-        ).pack(side="left", padx=(12, 0))
+        ttk.Button(
+            controls, text="Add to Database…", command=self._append_studio,
+        ).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            controls, text="Save Draft", command=self._capture_studio_ui,
+        ).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            controls, text="Live Analysis…", command=self._show_live_analysis,
+        ).pack(side="left", padx=(8, 0))
         self.studio_meta = ttk.Label(
             self.content, text="Enter episode scores and installment boundaries to preview averages.",
             style="Muted.TLabel",
@@ -519,12 +528,15 @@ class ReviewHelperApp(tk.Tk):
         self.tag_season_filter.set("All installments")
         self.tag_season_filter.pack(side="left", padx=(8, 0))
         self.tag_season_filter.bind("<<ComboboxSelected>>", lambda event: self._refresh_studio_analysis(force_tags=True))
-        ttk.Label(tags_page, text="Paste the original episode markers. The numbers are global episode numbers.", style="PanelMuted.TLabel").pack(anchor="w", pady=(0, 5))
+        ttk.Label(
+            tags_page,
+            text="Automatically extracted from the aspsN: and mvpN: lines in each installment's Review tab. Edit the markers in Review; this view is generated for analysis.",
+            style="PanelMuted.TLabel", wraplength=900, justify="left",
+        ).pack(anchor="w", pady=(0, 5))
         self.studio_tags_editor = self._make_text(tags_page, height=10)
         self.studio_tags_editor.pack(fill="both", expand=True)
         self.studio_tags_editor.insert("1.0", self.studio_tag_text)
-        self.studio_tags_editor.bind("<KeyRelease>", self._studio_tags_changed)
-        ttk.Label(tags_page, text="Examples: mvp12: Character A. Character B.     asps12: main++-, char+, vis--", style="PanelMuted.TLabel").pack(anchor="w", pady=(5, 0))
+        self.studio_tags_editor.configure(state="disabled")
 
         music_split = ttk.Panedwindow(music_page, orient="horizontal")
         music_split.pack(fill="both", expand=True)
@@ -561,14 +573,18 @@ class ReviewHelperApp(tk.Tk):
         for field in ("Music", "Arcs"):
             self.studio_editors[field].bind("<KeyRelease>", self._studio_editor_changed)
 
-        ttk.Label(scenes_page, text="Paste favourite scenes once; they are assigned to the matching installment rows automatically.", style="PanelMuted.TLabel").pack(anchor="w")
+        ttk.Label(
+            scenes_page,
+            text="Enter every season in one comma-separated list. Season and episode prefixes stay attached; the combined list is saved in the Average row rather than split into season cells.",
+            style="PanelMuted.TLabel", wraplength=900, justify="left",
+        ).pack(anchor="w")
         scene_title_row = ttk.Frame(scenes_page, style="Panel.TFrame")
         scene_title_row.pack(fill="x", pady=(5, 8))
         ttk.Label(scene_title_row, text="Title", style="PanelMuted.TLabel").pack(side="left")
         self.studio_scene_title = ttk.Entry(scene_title_row)
         self.studio_scene_title.pack(side="left", fill="x", expand=True, padx=8)
         self.studio_scene_title.insert(0, self.studio_scene_state.get("title", ""))
-        ttk.Label(scenes_page, text="Format: s1e1 - 13:47 {X}, s1e6 - 54:22 {A+}, s2e3 - 19:44 {B}", style="PanelMuted.TLabel").pack(anchor="w")
+        ttk.Label(scenes_page, text="Example: s1e1 - 21:22 {S+}, s1e4 - 12:10 {X}, s2e3 - 12:33 {A+}, s2e4 - 10:00 {X}", style="PanelMuted.TLabel").pack(anchor="w")
         self.studio_scene_input = self._make_text(scenes_page, height=6)
         self.studio_scene_input.pack(fill="x", pady=(5, 8))
         self.studio_scene_input.insert("1.0", self.studio_scene_state.get("input", ""))
@@ -610,12 +626,6 @@ class ReviewHelperApp(tk.Tk):
         self.studio_history_output = self._make_text(history_page, height=4)
         self.studio_history_output.pack(fill="x", pady=(8, 0))
         self.studio_history_output.configure(state="disabled")
-
-        buttons = ttk.Frame(self.content)
-        buttons.pack(fill="x", pady=(8, 0))
-        ttk.Button(buttons, text="Save draft fields", command=self._capture_studio_ui).pack(side="left")
-        ttk.Button(buttons, text="Export output.txt", command=self._export_studio).pack(side="right")
-        ttk.Button(buttons, text="Append completed review to database", style="Accent.TButton", command=self._append_studio).pack(side="right", padx=(0, 8))
 
         if self.builder_rows:
             names = [str(row["Installment"]) for row in self.builder_rows if row["Installment"] != "Average"]
@@ -704,6 +714,7 @@ class ReviewHelperApp(tk.Tk):
                 if "Music Worthy" in previous:
                     row["Music Worthy"] = previous["Music Worthy"]
         self.builder_rows = rows
+        self._studio_loaded_row_index = None
         self._update_average_music()
         self.builder_metadata = metadata
         self.builder_boundaries = boundaries
@@ -734,11 +745,20 @@ class ReviewHelperApp(tk.Tk):
         selection = self.studio_tree.selection()
         if not selection or not self.builder_rows:
             return
-        self._save_studio_fields(silent=True)
-        if self._history_state_loaded:
-            self._save_studio_history_state()
-        self.builder_selection = int(selection[0])
-        row = self.builder_rows[self.builder_selection]
+        selected_index = int(selection[0])
+        if selected_index < 0 or selected_index >= len(self.builder_rows):
+            return
+
+        # Save only the row whose data is actually loaded into these widgets.
+        # On the first selection after rebuilding the Studio, the widgets are
+        # new and blank; writing them to the previous index deleted that row.
+        if self._studio_loaded_row_index is not None:
+            self._save_studio_fields(silent=True)
+            if self._history_state_loaded:
+                self._save_studio_history_state()
+
+        self.builder_selection = selected_index
+        row = self.builder_rows[selected_index]
         self._studio_loading = True
         try:
             self.studio_editors["Music"].configure(state="normal")
@@ -747,6 +767,8 @@ class ReviewHelperApp(tk.Tk):
                 editor.insert("1.0", str(row.get(field, "")))
         finally:
             self._studio_loading = False
+        self._studio_loaded_row_index = selected_index
+
         is_average = str(row.get("Installment", "")) == "Average"
         music_value = str(row.get("Music", "")).strip()
         inferred_worthy = bool(music_value and music_value.casefold() not in {
@@ -763,20 +785,18 @@ class ReviewHelperApp(tk.Tk):
             text="Build overall arc summary…" if is_average else "Build arc ratings…"
         )
         self._load_studio_history_state()
-        if (
-            str(row.get("Installment", "")).casefold() == "average"
-            and self.live_analysis_notebook is not None
-            and self.live_analysis_aspects_page is not None
-        ):
+        if is_average and self.live_analysis_notebook is not None and self.live_analysis_aspects_page is not None:
             self.live_analysis_notebook.select(self.live_analysis_aspects_page)
         if not self.studio_scene_title.get().strip():
             self.studio_scene_title.insert(0, self.studio_title.get().strip())
+        self._sync_episode_tags_from_reviews()
         self._refresh_studio_analysis()
 
     def _save_studio_fields(self, silent: bool = False) -> None:
-        if not self.builder_rows or self.builder_selection >= len(self.builder_rows):
+        loaded_index = self._studio_loaded_row_index
+        if loaded_index is None or not self.builder_rows or not 0 <= loaded_index < len(self.builder_rows):
             return
-        row = self.builder_rows[self.builder_selection]
+        row = self.builder_rows[loaded_index]
         is_average = str(row.get("Installment", "")) == "Average"
         for field, editor in self.studio_editors.items():
             value = editor.get("1.0", "end-1c").strip()
@@ -790,13 +810,29 @@ class ReviewHelperApp(tk.Tk):
         if not silent:
             self._set_status(f"Saved fields for {row['Installment']}.")
 
+    def _sync_episode_tags_from_reviews(self) -> None:
+        if not self.builder_rows:
+            self.studio_tag_text = ""
+        else:
+            reviews = [
+                str(row.get("Review", ""))
+                for row in self.builder_rows
+                if str(row.get("Installment", "")).casefold() != "average"
+            ]
+            self.studio_tag_text = core.extract_episode_tags_from_reviews(reviews)
+        editor = getattr(self, "studio_tags_editor", None)
+        if editor is not None and editor.winfo_exists():
+            editor.configure(state="normal")
+            editor.delete("1.0", "end")
+            editor.insert("1.0", self.studio_tag_text)
+            editor.configure(state="disabled")
+
     def _capture_studio_ui(self) -> None:
         if not hasattr(self, "studio_title") or not self.studio_title.winfo_exists():
             return
         self._studio_inputs_changed()
         self._save_studio_fields(silent=True)
-        if hasattr(self, "studio_tags_editor") and self.studio_tags_editor.winfo_exists():
-            self.studio_tag_text = self.studio_tags_editor.get("1.0", "end-1c")
+        self._sync_episode_tags_from_reviews()
         if hasattr(self, "studio_scene_title") and self.studio_scene_title.winfo_exists():
             self.studio_scene_state = {"title": self.studio_scene_title.get(),
                                        "input": self.studio_scene_input.get("1.0", "end-1c")}
@@ -914,9 +950,12 @@ class ReviewHelperApp(tk.Tk):
 
     def _studio_review_changed(self, event=None) -> None:
         self._save_studio_fields(silent=True)
+        self._sync_episode_tags_from_reviews()
         self._schedule_studio_analysis()
 
     def _studio_tags_changed(self, event=None) -> None:
+        # Episode tags are derived from the Review fields; this hook remains
+        # for compatibility with any future editable advanced-mode control.
         if self._studio_loading:
             return
         self.studio_tag_text = self.studio_tags_editor.get("1.0", "end-1c")
