@@ -196,7 +196,7 @@ def parse_review_categories(text: str) -> dict[str, dict[str, float]]:
     """
     normalized = restore_escaped_newlines(text)
     heading_re = re.compile(
-        r"===\s*(Season|Movie|OVA)\s+(\d+)(?:\s+Part\s+\d+)?[^=]*===",
+        r"===\s*(Season|Movie|OVA)\s+(\d+)(?:\s+(Part)\s+(\d+))?[^=]*===",
         re.I,
     )
     aliases = {
@@ -232,7 +232,11 @@ def parse_review_categories(text: str) -> dict[str, dict[str, float]]:
             (candidate for candidate in reversed(headings) if candidate.start() <= match.start()),
             None,
         )
-        section = f"{heading.group(1).title()} {heading.group(2)}" if heading else "Overall"
+        section = (
+            f"{heading.group(1).title()} {heading.group(2)}"
+            + (f" Part {heading.group(4)}" if heading.group(4) else "")
+            if heading else "Overall"
+        )
         raw_category = re.sub(r"\s+", " ", match.group("category").casefold()).strip()
         canonical = next(
             (category for category in CATEGORIES if category.casefold() == raw_category),
