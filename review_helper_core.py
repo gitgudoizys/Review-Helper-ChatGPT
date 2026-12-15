@@ -302,8 +302,8 @@ def format_favourite_scenes(show_name: str, scenes_text: str) -> tuple[str, dict
                 full = f"{show_name} {roman[season - 1] if 1 <= season <= len(roman) else season} - Episode {episode} - {timecode} {{{grade}}}"
         clean = f"e{episode} - {timecode}"
         grouped[installment].append(clean)
-        overall.append(clean)
         if grade.upper() != "X":
+            overall.append(clean)
             formatted.append(full)
     return "\n".join(formatted), {key: ", ".join(values) for key, values in grouped.items()}, ", ".join(overall)
 

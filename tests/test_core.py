@@ -69,7 +69,8 @@ class DatabaseTests(unittest.TestCase):
         self.assertIn("Example I P1 - Episode 2", full)
         self.assertIn("Season 1 Part 1", grouped)
         self.assertIn("OVA 1", grouped)
-        self.assertIn("e1 - 13:47", overall)
+        self.assertNotIn("e1 - 13:47", overall)
+        self.assertIn("e2 - 10:00", overall)
 
     def test_table_builder(self):
         rows, metadata = core.build_review_rows([8, 10, 9, 7], [0, 2, 4], ["Season", "Season"], [8.5, 9.0])
@@ -121,6 +122,53 @@ class DatabaseTests(unittest.TestCase):
         self.assertGreater(len(tracks), 0)
         self.assertTrue(any("菅野よう子" in track.artist for track in tracks))
         self.assertTrue(any("Dance of curse" in track.title for track in tracks))
+
+    def test_flattened_category_review_is_parsed(self):
+        text = "=== Season 1 === Main: 8.0 / 10 Characters: 9.0 / 10 === Season 2 === Story / Plot: 8.5 / 10"
+        parsed = core.parse_review_categories(text)
+        self.assertEqual(parsed["Season 1"]["Main"], 8.0)
+        self.assertEqual(parsed["Season 1"]["Characters"], 9.0)
+        self.assertEqual(parsed["Season 2"]["Story / Plot"], 8.5)
+
+    def test_archive_search_finds_all_similar_review_matches(self):
+        review = "=== Season 1 ===\nMain: 8.0 / 10\nCharacters: 9.0 / 10"
+        rows = [
+            {"Installment": "Average", "Review": review, "Score": "8.5/10"},
+        ]
+        database = {"One": rows, "Two": rows, "Three": rows}
+        matches = core.find_similar_review_matches(database, review, tolerance=0.0)
+        self.assertEqual(len(matches), 6)
+        self.assertEqual({match["title"] for match in matches}, {"One", "Two", "Three"})
+
+    def test_episode_tags_are_aggregated_by_season_boundaries(self):
+        text = (
+            "mvp1: Alice. Bob.\nasps1: main++-, wb+\n"
+            "mvp2: Alice.\nasps2: char--\n"
+            "mvp3: Bob.\nasps3: main+\n"
+            "mvp4: Cara.\nasps4: vis-\n"
+        )
+        summaries = core.summarize_episode_tags_by_segments(
+            text, [0, 2, 4], ["Season 1", "Season 2"]
+        )
+        self.assertEqual(summaries[0]["mvps"]["Alice"], 2)
+        self.assertEqual(summaries[1]["mvps"]["Bob"], 1)
+        self.assertEqual(summaries[0]["categories"]["main"], [2, 1])
+        self.assertEqual(summaries[1]["categories"]["vis"], [0, 1])
+
+    def test_real_archive_contains_parseable_average_reviews(self):
+        archive = Path(__file__).resolve().parents[1] / "Anime.txt"
+        database = core.load_database(archive)
+        parsed_any = False
+        for rows in database.values():
+            average = next((row for row in rows if row.get("Installment", "").strip().casefold() == "average"), None)
+            if average:
+                parsed = core.parse_review_categories(average.get("Review", ""))
+                if parsed:
+                    parsed_any = True
+                    matches = core.find_similar_review_matches(database, average.get("Review", ""), tolerance=0.0)
+                    self.assertGreater(len(matches), 0)
+                    break
+        self.assertTrue(parsed_any, "Expected at least one category-based Average Review in Anime.txt")
 
 
 if __name__ == "__main__":

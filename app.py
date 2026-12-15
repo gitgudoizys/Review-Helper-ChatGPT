@@ -50,6 +50,16 @@ class ReviewHelperApp(tk.Tk):
         self.episode_plan: list[core.RenameItem] = []
         self.current_library_title: str | None = None
         self.library_entries: list[dict[str, object]] = []
+        self.current_view: str | None = None
+        self.studio_inputs: dict[str, str] = {}
+        self.studio_tag_text = ""
+        self.studio_scene_state: dict[str, str] = {"title": "", "input": ""}
+        self.studio_watch_states: dict[str, dict[str, str]] = {}
+        self.builder_boundaries: list[int] = []
+        self.builder_installment_types: list[str] = []
+        self._analysis_after_id = None
+        self._studio_loading = False
+        self._history_state_loaded = False
         self._configure_style()
         self._build_shell()
         default_database = Path(__file__).with_name("Anime.txt")
@@ -142,6 +152,8 @@ class ReviewHelperApp(tk.Tk):
             self.load_database(Path(path))
 
     def load_database(self, path: Path) -> None:
+        if self.current_view == "Review Studio":
+            self._capture_studio_ui()
         try:
             database = core.load_database(path)
         except (OSError, UnicodeError) as error:
@@ -155,6 +167,9 @@ class ReviewHelperApp(tk.Tk):
         self.show_view("Overview")
 
     def show_view(self, name: str) -> None:
+        if self.current_view == "Review Studio":
+            self._capture_studio_ui()
+        self.current_view = name
         for child in self.content.winfo_children():
             child.destroy()
         self.heading.config(text=name)
@@ -363,43 +378,176 @@ class ReviewHelperApp(tk.Tk):
                        font=("Cascadia Mono", 9), undo=True)
 
     def _build_studio(self) -> None:
-        self._page_intro("Review studio", "Turn pasted episode scores into the familiar table format, with the calculated fields visible.")
+        self._page_intro("Review studio", "Write the review here. Draft fields autosave, and archive analysis updates while you type.")
         form = ttk.Frame(self.content, style="Panel.TFrame", padding=14)
-        form.pack(fill="x", pady=(0, 12))
+        form.pack(fill="x", pady=(0, 10))
         fields = ttk.Frame(form, style="Panel.TFrame")
         fields.pack(fill="x")
-        self.studio_title = self._field(fields, "Title", 0, "e.g. Vinland Saga", 34)
-        self.studio_scores = self._field(fields, "Episode scores", 1, "9.0, 8.5, 10, ...", 45)
-        self.studio_boundaries = self._field(fields, "Boundaries", 2, "0, 12, 24", 18)
-        self.studio_types = self._field(fields, "Installment types", 3, "Season, Season", 24)
-        self.studio_overrides = self._field(fields, "Final installment scores (optional)", 4, "leave blank to use averages", 30)
-        ttk.Button(form, text="Calculate and preview", style="Accent.TButton", command=self._generate_studio).pack(anchor="e", pady=(10, 0))
-        self.studio_meta = ttk.Label(self.content, text="Paste scores and boundaries, then calculate.", style="Muted.TLabel")
-        self.studio_meta.pack(anchor="w", pady=(0, 8))
+        self.studio_title = self._studio_field(fields, "Title", 0, "title", "e.g. Vinland Saga", 30)
+        self.studio_scores = self._studio_field(fields, "Episode scores", 1, "scores", "9.0, 8.5, 10, ...", 36)
+        self.studio_boundaries = self._studio_field(fields, "Boundaries", 2, "boundaries", "0, 12, 24", 18)
+        self.studio_types = self._studio_field(fields, "Installment types", 3, "types", "Season, Season", 22)
+        self.studio_overrides = self._studio_field(fields, "Final scores (optional)", 4, "overrides", "leave blank to use averages", 26)
+        for entry in (self.studio_scores, self.studio_boundaries, self.studio_types):
+            entry.bind("<KeyRelease>", self._studio_inputs_changed, add="+")
+        self.studio_meta = ttk.Label(self.content, text="Paste episode scores and boundaries, then calculate once.", style="Muted.TLabel")
+        self.studio_meta.pack(anchor="w", pady=(0, 7))
+
         split = ttk.Panedwindow(self.content, orient="vertical")
         split.pack(fill="both", expand=True)
-        upper = ttk.Frame(split, style="Panel.TFrame", padding=10)
-        lower = ttk.Frame(split, style="Panel.TFrame", padding=10)
+        upper = ttk.Frame(split, style="Panel.TFrame", padding=9)
+        lower = ttk.Panedwindow(split, orient="horizontal")
         split.add(upper, weight=2)
-        split.add(lower, weight=3)
-        self.studio_tree = self._tree(upper, ("installment", "score", "episodes", "nine", "ten"),
-            ("Installment", "Score", "Episodes", "9+ episodes", "10/10"), (180, 90, 90, 130, 110))
+        split.add(lower, weight=5)
+        self.studio_tree = self._tree(
+            upper, ("installment", "score", "episodes", "nine", "ten"),
+            ("Installment", "Score", "Episodes", "9+ episodes", "10/10"),
+            (180, 90, 90, 130, 110),
+        )
         self.studio_tree.bind("<<TreeviewSelect>>", lambda event: self._select_studio_row())
-        self.studio_edit_tabs = ttk.Notebook(lower)
-        self.studio_edit_tabs.pack(fill="both", expand=True)
+
+        left = ttk.Frame(lower, style="Panel.TFrame", padding=8)
+        right = ttk.Frame(lower, style="Panel.TFrame", padding=12)
+        lower.add(left, weight=7)
+        lower.add(right, weight=4)
+        self.studio_tabs = ttk.Notebook(left)
+        self.studio_tabs.pack(fill="both", expand=True)
+        self.studio_tabs.bind("<<NotebookTabChanged>>", self._studio_tab_changed)
+
+        review_page = ttk.Frame(self.studio_tabs, style="Panel.TFrame", padding=6)
+        tags_page = ttk.Frame(self.studio_tabs, style="Panel.TFrame", padding=6)
+        music_page = ttk.Frame(self.studio_tabs, style="Panel.TFrame", padding=6)
+        scenes_page = ttk.Frame(self.studio_tabs, style="Panel.TFrame", padding=10)
+        history_page = ttk.Frame(self.studio_tabs, style="Panel.TFrame", padding=10)
+        for page, label in ((review_page, "Review"), (tags_page, "Episode tags & MVPs"),
+                            (music_page, "Music & arcs"), (scenes_page, "Favourite scenes"),
+                            (history_page, "Watch history")):
+            self.studio_tabs.add(page, text=label)
+
         self.studio_editors: dict[str, tk.Text] = {}
-        for label, field in (("Review", "Review"), ("Music", "Music"), ("Arcs", "Arcs"),
-                             ("Favourite scenes", "Favourite Scenes"), ("History", "History")):
-            frame = ttk.Frame(self.studio_edit_tabs, style="Panel.TFrame", padding=5)
-            editor = self._make_text(frame, height=7)
-            editor.pack(fill="both", expand=True)
-            self.studio_edit_tabs.add(frame, text=label)
-            self.studio_editors[field] = editor
-        buttons = ttk.Frame(lower, style="Panel.TFrame")
+        self.studio_editors["Review"] = self._make_text(review_page, height=12)
+        self.studio_editors["Review"].pack(fill="both", expand=True)
+        self.studio_editors["Review"].bind("<KeyRelease>", self._studio_review_changed)
+        ttk.Label(
+            review_page,
+            text="Use headings such as === Season 1 === and ratings such as Main: 8.5 / 10. Similar reviews are searched automatically.",
+            style="PanelMuted.TLabel",
+        ).pack(anchor="w", pady=(5, 0))
+
+        tag_top = ttk.Frame(tags_page, style="Panel.TFrame")
+        tag_top.pack(fill="x", pady=(0, 5))
+        ttk.Label(tag_top, text="Show analysis for", style="PanelMuted.TLabel").pack(side="left")
+        self.tag_season_filter = ttk.Combobox(tag_top, state="readonly", width=24, values=("All installments",))
+        self.tag_season_filter.set("All installments")
+        self.tag_season_filter.pack(side="left", padx=(8, 0))
+        self.tag_season_filter.bind("<<ComboboxSelected>>", lambda event: self._refresh_studio_analysis(force_tags=True))
+        ttk.Label(tags_page, text="Paste the original episode markers. The numbers are global episode numbers.", style="PanelMuted.TLabel").pack(anchor="w", pady=(0, 5))
+        self.studio_tags_editor = self._make_text(tags_page, height=10)
+        self.studio_tags_editor.pack(fill="both", expand=True)
+        self.studio_tags_editor.insert("1.0", self.studio_tag_text)
+        self.studio_tags_editor.bind("<KeyRelease>", self._studio_tags_changed)
+        ttk.Label(tags_page, text="Examples: mvp12: Character A. Character B.     asps12: main++-, char+, vis--", style="PanelMuted.TLabel").pack(anchor="w", pady=(5, 0))
+
+        music_split = ttk.Panedwindow(music_page, orient="horizontal")
+        music_split.pack(fill="both", expand=True)
+        music_frame = ttk.Frame(music_split, style="Panel.TFrame")
+        arcs_frame = ttk.Frame(music_split, style="Panel.TFrame")
+        music_split.add(music_frame, weight=1)
+        music_split.add(arcs_frame, weight=1)
+        ttk.Label(music_frame, text="Music", style="PanelMuted.TLabel").pack(anchor="w", pady=(0, 5))
+        self.studio_editors["Music"] = self._make_text(music_frame, height=12)
+        self.studio_editors["Music"].pack(fill="both", expand=True)
+        ttk.Label(arcs_frame, text="Arcs / MVP notes", style="PanelMuted.TLabel").pack(anchor="w", pady=(0, 5))
+        self.studio_editors["Arcs"] = self._make_text(arcs_frame, height=12)
+        self.studio_editors["Arcs"].pack(fill="both", expand=True)
+        for field in ("Music", "Arcs"):
+            self.studio_editors[field].bind("<KeyRelease>", self._studio_editor_changed)
+
+        ttk.Label(scenes_page, text="Paste favourite scenes once; they are assigned to the matching installment rows automatically.", style="PanelMuted.TLabel").pack(anchor="w")
+        scene_title_row = ttk.Frame(scenes_page, style="Panel.TFrame")
+        scene_title_row.pack(fill="x", pady=(5, 8))
+        ttk.Label(scene_title_row, text="Title", style="PanelMuted.TLabel").pack(side="left")
+        self.studio_scene_title = ttk.Entry(scene_title_row)
+        self.studio_scene_title.pack(side="left", fill="x", expand=True, padx=8)
+        self.studio_scene_title.insert(0, self.studio_scene_state.get("title", ""))
+        ttk.Label(scenes_page, text="Format: s1e1 - 13:47 {X}, s1e6 - 54:22 {A+}, s2e3 - 19:44 {B}", style="PanelMuted.TLabel").pack(anchor="w")
+        self.studio_scene_input = self._make_text(scenes_page, height=6)
+        self.studio_scene_input.pack(fill="x", pady=(5, 8))
+        self.studio_scene_input.insert("1.0", self.studio_scene_state.get("input", ""))
+        self.studio_scene_output = self._make_text(scenes_page, height=6)
+        self.studio_scene_output.pack(fill="both", expand=True, pady=(0, 8))
+        scene_buttons = ttk.Frame(scenes_page, style="Panel.TFrame")
+        scene_buttons.pack(fill="x")
+        ttk.Button(scene_buttons, text="Format & apply to table", style="Accent.TButton", command=self._apply_studio_scenes).pack(side="left")
+        ttk.Button(scene_buttons, text="Clear scenes", command=self._clear_studio_scenes).pack(side="left", padx=8)
+        self.studio_scene_input.bind("<KeyRelease>", self._studio_scene_changed)
+        self.studio_scene_title.bind("<KeyRelease>", self._studio_scene_changed)
+
+        history_fields = ttk.Frame(history_page, style="Panel.TFrame")
+        history_fields.pack(fill="x")
+        self.studio_history_entries: dict[str, ttk.Entry] = {}
+        history_labels = (
+            ("score", "Current rating", 12),
+            ("episodes", "Episodes", 10),
+            ("start", "Start date (DD/MM/YYYY)", 18),
+            ("end", "End date (DD/MM/YYYY)", 18),
+        )
+        for column, (key, label, width) in enumerate(history_labels):
+            group = ttk.Frame(history_fields, style="Panel.TFrame")
+            group.grid(row=0, column=column, sticky="ew", padx=(0, 10))
+            ttk.Label(group, text=label, style="PanelMuted.TLabel").pack(anchor="w", pady=(0, 4))
+            entry = ttk.Entry(group, width=width)
+            entry.pack(fill="x")
+            entry.bind("<KeyRelease>", self._studio_history_changed)
+            self.studio_history_entries[key] = entry
+            history_fields.columnconfigure(column, weight=1)
+        ttk.Label(history_page, text="Previous watches — one per line: score, DD/MM/YYYY", style="PanelMuted.TLabel").pack(anchor="w", pady=(10, 4))
+        self.studio_history_watches = self._make_text(history_page, height=7)
+        self.studio_history_watches.pack(fill="both", expand=True)
+        self.studio_history_watches.bind("<KeyRelease>", self._studio_history_changed)
+        history_actions = ttk.Frame(history_page, style="Panel.TFrame")
+        history_actions.pack(fill="x", pady=(8, 0))
+        ttk.Button(history_actions, text="Calculate & apply to selected installment", style="Accent.TButton", command=self._apply_studio_history).pack(side="left")
+        ttk.Button(history_actions, text="No history / clear", command=self._clear_studio_history).pack(side="left", padx=8)
+        self.studio_history_output = self._make_text(history_page, height=4)
+        self.studio_history_output.pack(fill="x", pady=(8, 0))
+        self.studio_history_output.configure(state="disabled")
+
+        ttk.Label(right, text="LIVE ANALYSIS", style="PanelMuted.TLabel", font=("Segoe UI Semibold", 9)).pack(anchor="w")
+        self.live_analysis_var = tk.StringVar(value="Calculate the table to begin.")
+        ttk.Label(right, textvariable=self.live_analysis_var, style="Panel.TLabel", wraplength=360, justify="left").pack(anchor="w", pady=(5, 10))
+        self.live_analysis_tree = self._tree(
+            right, ("item", "detail", "result"),
+            ("Title / season", "Category / range", "Comparison / totals"),
+            (150, 150, 180),
+        )
+        self.live_analysis_tree.bind("<Double-1>", self._open_live_match)
+
+        buttons = ttk.Frame(self.content)
         buttons.pack(fill="x", pady=(8, 0))
-        ttk.Button(buttons, text="Save selected fields", command=self._save_studio_fields).pack(side="left")
+        ttk.Button(buttons, text="Save draft fields", command=self._capture_studio_ui).pack(side="left")
         ttk.Button(buttons, text="Export output.txt", command=self._export_studio).pack(side="right")
-        ttk.Button(buttons, text="Append to database", style="Accent.TButton", command=self._append_studio).pack(side="right", padx=(0, 8))
+        ttk.Button(buttons, text="Append completed review to database", style="Accent.TButton", command=self._append_studio).pack(side="right", padx=(0, 8))
+
+        if self.builder_rows:
+            names = [str(row["Installment"]) for row in self.builder_rows if row["Installment"] != "Average"]
+            self.tag_season_filter.configure(values=("All installments", *names))
+            self.tag_season_filter.set("All installments")
+            self._populate_studio_tree()
+            selected = str(min(self.builder_selection, len(self.builder_rows) - 1))
+            self.studio_tree.selection_set(selected)
+            self._select_studio_row()
+        else:
+            self._refresh_studio_analysis(force_tags=True)
+
+    def _studio_field(self, parent: tk.Widget, label: str, column: int, key: str,
+                      hint: str, width: int = 24) -> ttk.Entry:
+        entry = self._field(parent, label, column, hint, width)
+        saved = self.studio_inputs.get(key)
+        if saved is not None:
+            entry.delete(0, "end")
+            entry.insert(0, saved)
+        return entry
 
     def _field(self, parent: tk.Widget, label: str, column: int, hint: str, width: int = 24) -> ttk.Entry:
         group = ttk.Frame(parent, style="Panel.TFrame")
@@ -413,7 +561,17 @@ class ReviewHelperApp(tk.Tk):
         parent.columnconfigure(column, weight=1)
         return entry
 
+    def _studio_inputs_changed(self, event=None) -> None:
+        if self._studio_loading:
+            return
+        self.studio_inputs = {
+            "title": self.studio_title.get(), "scores": self.studio_scores.get(),
+            "boundaries": self.studio_boundaries.get(), "types": self.studio_types.get(),
+            "overrides": self.studio_overrides.get(),
+        }
+
     def _generate_studio(self) -> None:
+        self._studio_inputs_changed()
         try:
             scores = parse_float_list(self.studio_scores.get())
             boundaries = parse_int_list(self.studio_boundaries.get())
@@ -424,45 +582,315 @@ class ReviewHelperApp(tk.Tk):
         except ValueError as error:
             messagebox.showerror("Check the input", str(error))
             return
-        self.builder_rows, self.builder_metadata, self.builder_selection = rows, metadata, 0
-        for item in self.studio_tree.get_children():
-            self.studio_tree.delete(item)
-        for index, row in enumerate(rows):
-            self.studio_tree.insert("", "end", iid=str(index),
-                values=(row["Installment"], row["Score"], row["Episodes"], row["9+ Episodes"], row["10/10 Episodes"]))
-        self.studio_tree.selection_set("0")
+        old_rows = {str(row.get("Installment")): row for row in self.builder_rows}
+        for row in rows:
+            previous = old_rows.get(str(row.get("Installment")))
+            if previous:
+                for field in ("Review", "Music", "Arcs", "Favourite Scenes", "History"):
+                    if previous.get(field):
+                        row[field] = previous[field]
+        self.builder_rows = rows
+        self.builder_metadata = metadata
+        self.builder_boundaries = boundaries
+        self.builder_installment_types = types
+        self.builder_selection = min(self.builder_selection, len(rows) - 1)
+        self._populate_studio_tree()
+        self.studio_tree.selection_set(str(self.builder_selection))
         self._select_studio_row()
         self.studio_meta.config(text=(
             f'{metadata["episode_count"]} episodes  ·  Episode-weighted average {metadata["weighted_average"]}/10  ·  '
             f'9+ episodes {metadata["nine_plus"]} ({metadata["nine_plus_percent"]}%)  ·  '
-            f'Perfect 10s {metadata["ten"]} ({metadata["ten_percent"]}%)'))
-        self._set_status("Table calculated. Select an installment to add its review, music, arcs, scenes, or history.")
+            f'Perfect 10s {metadata["ten"]} ({metadata["ten_percent"]}%)'
+        ))
+        names = [str(row["Installment"]) for row in rows if row["Installment"] != "Average"]
+        self.tag_season_filter.configure(values=("All installments", *names))
+        self.tag_season_filter.set("All installments")
+        self._refresh_studio_analysis()
+        self._set_status("Calculated. Reviews, tag analysis, scenes, and watch history are all part of this draft.")
+
+    def _populate_studio_tree(self) -> None:
+        if not hasattr(self, "studio_tree") or not self.studio_tree.winfo_exists():
+            return
+        for item in self.studio_tree.get_children():
+            self.studio_tree.delete(item)
+        for index, row in enumerate(self.builder_rows):
+            self.studio_tree.insert("", "end", iid=str(index), values=(
+                row["Installment"], row["Score"], row["Episodes"], row["9+ Episodes"], row["10/10 Episodes"]))
+        if self.builder_rows:
+            chosen = str(min(self.builder_selection, len(self.builder_rows) - 1))
+            self.studio_tree.selection_set(chosen)
 
     def _select_studio_row(self) -> None:
         selection = self.studio_tree.selection()
         if not selection or not self.builder_rows:
             return
         self._save_studio_fields(silent=True)
-        index = int(selection[0])
-        self.builder_selection = index
-        row = self.builder_rows[index]
-        for field, editor in self.studio_editors.items():
-            editor.delete("1.0", "end")
-            editor.insert("1.0", str(row.get(field, "")))
+        if self._history_state_loaded:
+            self._save_studio_history_state()
+        self.builder_selection = int(selection[0])
+        row = self.builder_rows[self.builder_selection]
+        self._studio_loading = True
+        try:
+            for field, editor in self.studio_editors.items():
+                editor.delete("1.0", "end")
+                editor.insert("1.0", str(row.get(field, "")))
+        finally:
+            self._studio_loading = False
+        self._load_studio_history_state()
+        if not self.studio_scene_title.get().strip():
+            self.studio_scene_title.insert(0, self.studio_title.get().strip())
+        self._refresh_studio_analysis()
 
     def _save_studio_fields(self, silent: bool = False) -> None:
+        if not self.builder_rows or self.builder_selection >= len(self.builder_rows):
+            return
+        row = self.builder_rows[self.builder_selection]
+        for field, editor in self.studio_editors.items():
+            row[field] = editor.get("1.0", "end-1c").strip()
+        if not silent:
+            self._set_status(f"Saved fields for {row['Installment']}.")
+
+    def _capture_studio_ui(self) -> None:
+        if not hasattr(self, "studio_title") or not self.studio_title.winfo_exists():
+            return
+        self._studio_inputs_changed()
+        self._save_studio_fields(silent=True)
+        if hasattr(self, "studio_tags_editor") and self.studio_tags_editor.winfo_exists():
+            self.studio_tag_text = self.studio_tags_editor.get("1.0", "end-1c")
+        if hasattr(self, "studio_scene_title") and self.studio_scene_title.winfo_exists():
+            self.studio_scene_state = {"title": self.studio_scene_title.get(),
+                                       "input": self.studio_scene_input.get("1.0", "end-1c")}
+        if hasattr(self, "studio_history_entries") and self.studio_history_entries:
+            self._save_studio_history_state()
+        self._set_status("Review draft saved in the current session.")
+
+    def _studio_editor_changed(self, event=None) -> None:
+        self._save_studio_fields(silent=True)
+        self._schedule_studio_analysis()
+
+    def _studio_review_changed(self, event=None) -> None:
+        self._save_studio_fields(silent=True)
+        self._schedule_studio_analysis()
+
+    def _studio_tags_changed(self, event=None) -> None:
+        if self._studio_loading:
+            return
+        self.studio_tag_text = self.studio_tags_editor.get("1.0", "end-1c")
+        self._schedule_studio_analysis()
+
+    def _studio_scene_changed(self, event=None) -> None:
+        self.studio_scene_state = {"title": self.studio_scene_title.get(),
+                                   "input": self.studio_scene_input.get("1.0", "end-1c")}
+
+    def _studio_history_changed(self, event=None) -> None:
+        self._save_studio_history_state()
+
+    def _schedule_studio_analysis(self) -> None:
+        if self._analysis_after_id is not None:
+            try:
+                self.after_cancel(self._analysis_after_id)
+            except tk.TclError:
+                pass
+        self._analysis_after_id = self.after(220, self._refresh_studio_analysis)
+
+    def _studio_tab_changed(self, event=None) -> None:
+        self._refresh_studio_analysis()
+
+    def _refresh_studio_analysis(self, force_tags: bool = False) -> None:
+        if not hasattr(self, "live_analysis_tree") or not self.live_analysis_tree.winfo_exists():
+            return
+        for item in self.live_analysis_tree.get_children():
+            self.live_analysis_tree.delete(item)
+        if not self.builder_rows:
+            self.live_analysis_var.set("Calculate the table to see season analysis and archive matches.")
+            return
+        self._save_studio_fields(silent=True)
+        selected = self.builder_rows[self.builder_selection]
+        tab = self.studio_tabs.tab(self.studio_tabs.select(), "text") if self.studio_tabs.select() else "Review"
+        show_tags = force_tags or tab == "Episode tags & MVPs"
+        if not show_tags and selected.get("Installment") == "Average" and tab == "Review":
+            review = str(selected.get("Review", ""))
+            parsed = core.parse_review_categories(review)
+            if not parsed:
+                self.live_analysis_var.set("Waiting for category scores. Use === Season 1 === and Main: 8.5 / 10.")
+                return
+            matches = core.find_similar_review_matches(self.database, review, tolerance=1.0)
+            titles = {str(item["title"]) for item in matches}
+            self.live_analysis_var.set(
+                f'{sum(len(values) for values in parsed.values())} category scores detected. '
+                f'{len(matches)} close category matches across {len(titles)} archived titles (±1.0). '
+                "The whole archive is searched automatically."
+            )
+            for index, match in enumerate(matches):
+                self.live_analysis_tree.insert("", "end", iid=f"match-{index}", values=(
+                    match["title"], f'{match["section"]} · {match["category"]}',
+                    f'{match["old"]:.2f} → {match["new"]:.2f} ({match["delta"]:+.2f})'))
+            return
+
+        names = [str(row["Installment"]) for row in self.builder_rows if row["Installment"] != "Average"]
+        tag_text = self.studio_tags_editor.get("1.0", "end-1c") if hasattr(self, "studio_tags_editor") else self.studio_tag_text
+        summaries = core.summarize_episode_tags_by_segments(tag_text, self.builder_boundaries, names)
+        chosen = self.tag_season_filter.get() if hasattr(self, "tag_season_filter") else "All installments"
+        if chosen and chosen != "All installments":
+            summaries = [summary for summary in summaries if summary["installment"] == chosen]
+        if not any(summary["tagged_episodes"] or summary["mvps"] for summary in summaries):
+            self.live_analysis_var.set("Paste mvpN / aspsN lines in Episode tags & MVPs. Results are grouped by the installment boundaries above.")
+        else:
+            self.live_analysis_var.set("Per-installment totals. Category marks and MVP counts are separated by season, part, movie, or OVA.")
+        for index, summary in enumerate(summaries):
+            category_bits = []
+            for category, counts in summary["categories"].items():
+                if counts[0] or counts[1]:
+                    category_bits.append(f'{category} +{counts[0]}/-{counts[1]}')
+            mvp_bits = [f"{name} ×{count}" for name, count in summary["mvps"].most_common(4)]
+            first_episode, last_episode = summary["range"]
+            result = " · ".join(category_bits[:4]) or "No category marks"
+            if mvp_bits:
+                result += " | MVP: " + ", ".join(mvp_bits)
+            self.live_analysis_tree.insert("", "end", iid=f"segment-{index}", values=(
+                summary["installment"],
+                f'Episodes {first_episode}–{last_episode} · tagged {summary["tagged_episodes"]}',
+                result,
+            ))
+
+    def _open_live_match(self, event=None) -> None:
+        selection = self.live_analysis_tree.selection()
+        if not selection:
+            return
+        values = self.live_analysis_tree.item(selection[0], "values")
+        if not values or str(values[0]).startswith(("Season ", "Movie ", "OVA ")):
+            return
+        title = str(values[0])
+        if title in self.database:
+            self.show_view("Library")
+            self.library_filter.delete(0, "end")
+            self.library_filter.insert(0, title)
+            self._filter_library()
+            children = self.library_tree.get_children()
+            if children:
+                self.library_tree.selection_set(children[0])
+                self._select_library_title()
+
+    def _apply_studio_scenes(self) -> None:
+        if not self.builder_rows:
+            messagebox.showinfo("No review draft", "Calculate the review table first.")
+            return
+        try:
+            full, grouped, overall = core.format_favourite_scenes(
+                self.studio_scene_title.get().strip() or self.studio_title.get().strip(),
+                self.studio_scene_input.get("1.0", "end-1c"),
+            )
+        except ValueError as error:
+            messagebox.showerror("Could not format scenes", str(error))
+            return
+        for row in self.builder_rows:
+            if row["Installment"] == "Average":
+                row["Favourite Scenes"] = overall
+            else:
+                row["Favourite Scenes"] = grouped.get(str(row["Installment"]), "")
+        preview = [full or "No graded scenes to display.", ""]
+        preview.extend(f"{installment}: {value}" for installment, value in grouped.items())
+        self.studio_scene_output.delete("1.0", "end")
+        self.studio_scene_output.insert("1.0", "\n".join(preview))
+        self.studio_scene_state = {"title": self.studio_scene_title.get(),
+                                   "input": self.studio_scene_input.get("1.0", "end-1c")}
+        self._populate_studio_tree()
+        self._set_status("Favourite scenes have been assigned to installment rows and the Average row.")
+
+    def _clear_studio_scenes(self) -> None:
         if not self.builder_rows:
             return
-        index = self.builder_selection
-        if index >= len(self.builder_rows):
+        self.studio_scene_input.delete("1.0", "end")
+        self.studio_scene_output.delete("1.0", "end")
+        self.studio_scene_state = {"title": self.studio_scene_title.get(), "input": ""}
+        for row in self.builder_rows:
+            row["Favourite Scenes"] = ""
+        self._populate_studio_tree()
+
+    def _save_studio_history_state(self) -> None:
+        if not getattr(self, "studio_history_entries", None):
             return
-        for field, editor in self.studio_editors.items():
-            self.builder_rows[index][field] = editor.get("1.0", "end-1c").strip()
-        if not silent:
-            self._set_status(f"Saved editable fields for {self.builder_rows[index]['Installment']}.")
+        state = {key: entry.get() for key, entry in self.studio_history_entries.items()}
+        if hasattr(self, "studio_history_watches") and self.studio_history_watches.winfo_exists():
+            state["watches"] = self.studio_history_watches.get("1.0", "end-1c")
+        self.studio_watch_states[str(self.builder_selection)] = state
+
+    def _load_studio_history_state(self) -> None:
+        if not hasattr(self, "studio_history_entries"):
+            return
+        row = self.builder_rows[self.builder_selection]
+        state = self.studio_watch_states.get(str(self.builder_selection), {})
+        defaults = {"score": str(row.get("Score", "")).split("/")[0],
+                    "episodes": str(row.get("Episodes", "")), "start": "", "end": ""}
+        for key, entry in self.studio_history_entries.items():
+            entry.delete(0, "end")
+            entry.insert(0, state.get(key, defaults[key]))
+        self.studio_history_watches.delete("1.0", "end")
+        self.studio_history_watches.insert("1.0", state.get("watches", ""))
+        self.studio_history_output.configure(state="normal")
+        self.studio_history_output.delete("1.0", "end")
+        self.studio_history_output.insert("1.0", str(row.get("History", "No information available.")))
+        self.studio_history_output.configure(state="disabled")
+        self._history_state_loaded = True
+
+    def _apply_studio_history(self) -> None:
+        if not self.builder_rows:
+            messagebox.showinfo("No review draft", "Calculate the review table first.")
+            return
+        try:
+            current = float(self.studio_history_entries["score"].get())
+            episodes = int(self.studio_history_entries["episodes"].get())
+            if episodes <= 0:
+                raise ValueError("Episode count must be positive.")
+            start = self.studio_history_entries["start"].get().strip()
+            end = self.studio_history_entries["end"].get().strip()
+            if not start or not end:
+                raise ValueError("Enter both watch dates, or choose No history / clear.")
+            days = core.calc_days(start, end)
+            watches = []
+            for line in self.studio_history_watches.get("1.0", "end-1c").splitlines():
+                if line.strip():
+                    score, date = [part.strip() for part in line.split(",", 1)]
+                    watches.append((float(score), date))
+            binge_factor = episodes / days
+            if watches:
+                factor, label = core.calculate_rewatchability(current, end, watches)
+                rewatch = f"{label} [{factor:.2f}]"
+            else:
+                rewatch = "Rewatchability: Unknown"
+            history = (
+                f"{rewatch}\nWatches: {watches}\n"
+                f"{core.bingeability(binge_factor)} ({binge_factor:.2f} episodes per day within time frame: {start} - {end})\n"
+                f"Days spent: {days}\nNumber of rewatches: {len(watches)}"
+            )
+        except (ValueError, TypeError) as error:
+            messagebox.showerror("Invalid watch history", str(error))
+            return
+        self.builder_rows[self.builder_selection]["History"] = history
+        self._save_studio_history_state()
+        self.studio_history_output.configure(state="normal")
+        self.studio_history_output.delete("1.0", "end")
+        self.studio_history_output.insert("1.0", history)
+        self.studio_history_output.configure(state="disabled")
+        self._populate_studio_tree()
+        self._set_status(f"Watch history applied to {self.builder_rows[self.builder_selection]['Installment']}.")
+
+    def _clear_studio_history(self) -> None:
+        if not self.builder_rows:
+            return
+        self.builder_rows[self.builder_selection]["History"] = "No information available."
+        for entry in self.studio_history_entries.values():
+            entry.delete(0, "end")
+        self.studio_history_watches.delete("1.0", "end")
+        self._save_studio_history_state()
+        self.studio_history_output.configure(state="normal")
+        self.studio_history_output.delete("1.0", "end")
+        self.studio_history_output.insert("1.0", "No information available.")
+        self.studio_history_output.configure(state="disabled")
+        self._populate_studio_tree()
 
     def _studio_table_text(self) -> str:
-        self._save_studio_fields(silent=True)
+        self._capture_studio_ui()
         return core.render_review_table(self.builder_rows)
 
     def _export_studio(self) -> None:
@@ -484,9 +912,14 @@ class ReviewHelperApp(tk.Tk):
         if not self.builder_rows:
             messagebox.showinfo("Nothing to append", "Calculate a table first.")
             return
+        self._capture_studio_ui()
         title = self.studio_title.get().strip()
         if not title or title.startswith("e.g."):
             messagebox.showerror("Title required", "Enter the title for this review.")
+            return
+        if title in self.database and not messagebox.askyesno(
+            "Title already exists", f"{title} is already in the archive. Append another record with the same title?"
+        ):
             return
         target = self.database_path
         if target is None:
@@ -497,15 +930,31 @@ class ReviewHelperApp(tk.Tk):
             target = Path(path)
             self.database_path = target
         average = self.builder_rows[-1].get("Score", "0/10")
-        block = f"\n\nNAME: {title}\nRATING: {average}\n{self._studio_table_text()}\n"
+        block = f"\n\nNAME: {title}\nRATING: {average}\n{core.render_review_table(self.builder_rows)}\n"
         try:
             with target.open("a", encoding="utf-8", newline="\n") as file:
                 file.write(block)
-            self.load_database(target)
         except OSError as error:
             messagebox.showerror("Database update failed", str(error))
             return
         self._set_status(f"Added {title} to {target.name}.")
+        self.builder_rows = []
+        self.builder_metadata = {}
+        self.builder_boundaries = []
+        self.builder_installment_types = []
+        self.studio_inputs = {}
+        self.studio_tag_text = ""
+        self.studio_scene_state = {"title": "", "input": ""}
+        self.load_database(target)
+        self.builder_rows = []
+        self.builder_metadata = {}
+        self.builder_boundaries = []
+        self.builder_installment_types = []
+        self.studio_inputs = {}
+        self.studio_tag_text = ""
+        self.studio_scene_state = {"title": "", "input": ""}
+        self.studio_watch_states = {}
+        self._history_state_loaded = False
 
     def _build_music_files(self) -> None:
         self._page_intro("Music and file utilities", "Unicode-safe OST formatting and preview-first media renaming.")
@@ -694,24 +1143,13 @@ class ReviewHelperApp(tk.Tk):
         messagebox.showinfo("Rename complete", "\n".join(changes[:30]) + (f"\n…and {len(changes) - 30} more." if len(changes) > 30 else ""))
 
     def _build_review_tools(self) -> None:
-        self._page_intro("Review tools", "Generate review prompts, analyze episode tags and arcs, and compare review scores.")
-        tabs = ttk.Notebook(self.content)
-        tabs.pack(fill="both", expand=True)
-        template = ttk.Frame(tabs, style="Panel.TFrame", padding=14)
-        tags = ttk.Frame(tabs, style="Panel.TFrame", padding=14)
-        compare = ttk.Frame(tabs, style="Panel.TFrame", padding=14)
-        history = ttk.Frame(tabs, style="Panel.TFrame", padding=14)
-        scenes = ttk.Frame(tabs, style="Panel.TFrame", padding=14)
-        tabs.add(template, text="Template generator")
-        tabs.add(tags, text="Episode tags & MVPs")
-        tabs.add(compare, text="Review comparison")
-        tabs.add(history, text="Watch history")
-        tabs.add(scenes, text="Scene formatter")
-        self._build_template_tool(template)
-        self._build_tags_tool(tags)
-        self._build_compare_tool(compare)
-        self._build_history_tool(history)
-        self._build_scene_tool(scenes)
+        self._page_intro(
+            "Review templates",
+            "Review-specific tools now live inside Review Studio, beside the fields they populate. This page holds the standalone prompt generator.",
+        )
+        self._build_template_tool(self.content)
+
+
 
     def _build_template_tool(self, parent: ttk.Frame) -> None:
         row = ttk.Frame(parent, style="Panel.TFrame")
