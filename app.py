@@ -184,6 +184,8 @@ class ReviewHelperApp(tk.Tk):
     def show_view(self, name: str) -> None:
         if self.current_view == "Review Studio":
             self._capture_studio_ui()
+        if name != "Review Studio" and getattr(self, "live_analysis_window", None) is not None:
+            self._close_live_analysis()
         self.current_view = name
         for child in self.content.winfo_children():
             child.destroy()
@@ -974,10 +976,13 @@ class ReviewHelperApp(tk.Tk):
 
     def _refresh_studio_analysis(self, force_tags: bool = False) -> None:
         self._analysis_after_id = None
-        if getattr(self, "live_analysis_tree", None) is None or not self.live_analysis_tree.winfo_exists():
-            return
-        for item in self.live_analysis_tree.get_children():
-            self.live_analysis_tree.delete(item)
+        has_live_window = (
+            getattr(self, "live_analysis_tree", None) is not None
+            and self.live_analysis_tree.winfo_exists()
+        )
+        if has_live_window:
+            for item in self.live_analysis_tree.get_children():
+                self.live_analysis_tree.delete(item)
 
         calculation = None
         calculation_error = None
@@ -1023,6 +1028,9 @@ class ReviewHelperApp(tk.Tk):
             aspects = core.format_aspects_table(tag_text, aspect_boundaries or [], aspect_names)
             self.live_analysis_aspects.delete("1.0", "end")
             self.live_analysis_aspects.insert("1.0", aspects)
+
+        if not has_live_window:
+            return
 
         tab = self.studio_tabs.tab(self.studio_tabs.select(), "text") if self.studio_tabs.select() else "Review"
         show_tags = force_tags or tab == "Episode tags & MVPs"
