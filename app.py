@@ -186,6 +186,12 @@ class ReviewHelperApp(tk.Tk):
     def show_view(self, name: str) -> None:
         if self.current_view == "Review Studio":
             self._capture_studio_ui()
+            if self._analysis_after_id is not None:
+                try:
+                    self.after_cancel(self._analysis_after_id)
+                except tk.TclError:
+                    pass
+                self._analysis_after_id = None
         if name != "Review Studio" and getattr(self, "live_analysis_window", None) is not None:
             self._close_live_analysis()
         self.current_view = name
@@ -1213,12 +1219,29 @@ class ReviewHelperApp(tk.Tk):
         fields = ttk.Frame(panel, style="Panel.TFrame")
         fields.pack(fill="x")
         ttk.Label(fields, text="Arc boundaries", style="PanelMuted.TLabel").grid(row=0, column=0, sticky="w")
+        saved_arcs = self.builder_arcs.get(installment, [])
+        saved_boundaries: list[int] = []
+        if saved_arcs:
+            candidate = [
+                int(saved_arcs[0]["start"]) - segment_start - 1,
+                *(int(arc["end"]) - segment_start for arc in saved_arcs),
+            ]
+            if (
+                candidate[0] == 0 and candidate[-1] == episode_count
+                and len(candidate) == len(saved_arcs) + 1
+                and all(left < right for left, right in zip(candidate, candidate[1:]))
+            ):
+                saved_boundaries = candidate
         boundaries_entry = ttk.Entry(fields)
-        boundaries_entry.insert(0, f"0, {episode_count}")
+        boundaries_entry.insert(
+            0, ", ".join(map(str, saved_boundaries)) if saved_boundaries else f"0, {episode_count}"
+        )
         boundaries_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
         ttk.Label(fields, text="Arc names (comma-separated)", style="PanelMuted.TLabel").grid(row=0, column=1, sticky="w")
         names_entry = ttk.Entry(fields)
-        names_entry.insert(0, "Arc 1")
+        names_entry.insert(
+            0, ", ".join(str(arc["name"]) for arc in saved_arcs) if saved_boundaries else "Arc 1"
+        )
         names_entry.grid(row=1, column=1, sticky="ew")
         fields.columnconfigure(0, weight=1)
         fields.columnconfigure(1, weight=2)
@@ -1229,7 +1252,11 @@ class ReviewHelperApp(tk.Tk):
         ).pack(anchor="w", pady=(12, 4))
         ratings_entry = ttk.Entry(panel)
         ratings_entry.pack(fill="x")
-        ratings_entry.insert(0, f"{sum(scores[segment_start:segment_end]) / episode_count:.2f}")
+        if saved_boundaries:
+            rating_defaults = ", ".join(f'{float(arc["rating"]):.2f}' for arc in saved_arcs)
+        else:
+            rating_defaults = f"{sum(scores[segment_start:segment_end]) / episode_count:.2f}"
+        ratings_entry.insert(0, rating_defaults)
 
         ttk.Label(
             panel, text="Official arc MVPs (comma-separated, in arc order)",
@@ -1237,6 +1264,8 @@ class ReviewHelperApp(tk.Tk):
         ).pack(anchor="w", pady=(12, 4))
         mvps_entry = ttk.Entry(panel)
         mvps_entry.pack(fill="x")
+        if saved_boundaries:
+            mvps_entry.insert(0, ", ".join(str(arc.get("mvp", "")) for arc in saved_arcs))
 
         ttk.Label(
             panel, text="Arc notes / review (separate multiple arcs with a line containing ---)",
@@ -1244,6 +1273,8 @@ class ReviewHelperApp(tk.Tk):
         ).pack(anchor="w", pady=(12, 4))
         notes_editor = self._make_text(panel, height=10)
         notes_editor.pack(fill="both", expand=True, pady=(0, 8))
+        if saved_boundaries:
+            notes_editor.insert("1.0", "\n---\n".join(str(arc.get("notes", "")) for arc in saved_arcs))
 
         preview_var = tk.StringVar(value="Preliminary average will be shown here.")
         ttk.Label(
