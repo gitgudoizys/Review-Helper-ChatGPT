@@ -784,6 +784,68 @@ class ReviewHelperApp(tk.Tk):
     def _studio_tab_changed(self, event=None) -> None:
         self._refresh_studio_analysis()
 
+    def _show_live_analysis(self) -> None:
+        if self.live_analysis_window is not None and self.live_analysis_window.winfo_exists():
+            self.live_analysis_window.deiconify()
+            self.live_analysis_window.lift()
+            self._refresh_studio_analysis()
+            return
+        window = tk.Toplevel(self)
+        self.live_analysis_window = window
+        window.title("Review Helper — Live Analysis")
+        window.geometry("1120x700")
+        window.minsize(900, 520)
+        window.transient(self)
+        window.configure(bg=BG)
+        ttk.Label(
+            window, text="LIVE ANALYSIS",
+            style="Title.TLabel",
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+        self.live_analysis_var = tk.StringVar(value="Review comparisons and preliminary ASPS tables appear here.")
+        ttk.Label(
+            window, textvariable=self.live_analysis_var, style="Muted.TLabel",
+            wraplength=1040, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        notebook = ttk.Notebook(window)
+        notebook.pack(fill="both", expand=True, padx=18, pady=(0, 18))
+        matches_page = ttk.Frame(notebook, style="Panel.TFrame", padding=10)
+        aspects_page = ttk.Frame(notebook, style="Panel.TFrame", padding=10)
+        notebook.add(matches_page, text="Review comparisons")
+        notebook.add(aspects_page, text="Preliminary Aspects Table")
+
+        ttk.Label(
+            matches_page, text="Archived category matches (double-click a title to open it in the Library).",
+            style="PanelMuted.TLabel",
+        ).pack(anchor="w", pady=(0, 8))
+        self.live_analysis_tree = self._tree(
+            matches_page, ("item", "detail", "result"),
+            ("Title / installment", "Category / range", "Comparison / totals"),
+            (280, 260, 500),
+        )
+        self.live_analysis_tree.bind("<Double-1>", self._open_live_match)
+
+        ttk.Label(
+            aspects_page,
+            text="Episode-by-episode positive / negative aspect marks, grouped by the current installment boundaries.",
+            style="PanelMuted.TLabel",
+        ).pack(anchor="w", pady=(0, 8))
+        self.live_analysis_aspects = self._make_text(aspects_page, height=20)
+        self.live_analysis_aspects.pack(fill="both", expand=True)
+
+        window.protocol("WM_DELETE_WINDOW", self._close_live_analysis)
+        self._refresh_studio_analysis()
+
+    def _close_live_analysis(self) -> None:
+        if self.live_analysis_window is not None:
+            try:
+                self.live_analysis_window.destroy()
+            except tk.TclError:
+                pass
+        self.live_analysis_window = None
+        self.live_analysis_tree = None
+        self.live_analysis_aspects = None
+
     def _refresh_studio_analysis(self, force_tags: bool = False) -> None:
         self._analysis_after_id = None
         if not hasattr(self, "live_analysis_tree") or not self.live_analysis_tree.winfo_exists():
@@ -819,6 +881,22 @@ class ReviewHelperApp(tk.Tk):
             selected = self.builder_rows[min(self.builder_selection, len(self.builder_rows) - 1)]
         else:
             selected = None
+
+        tag_text = self.studio_tags_editor.get("1.0", "end-1c") if hasattr(self, "studio_tags_editor") else self.studio_tag_text
+        aspect_rows = preview_rows if preview_rows is not None else self.builder_rows
+        aspect_boundaries = preview_boundaries if preview_rows is not None else self.builder_boundaries
+        aspect_names = [
+            str(row["Installment"]) for row in aspect_rows
+            if row.get("Installment") != "Average"
+        ] if aspect_rows else []
+        if (
+            hasattr(self, "live_analysis_aspects")
+            and self.live_analysis_aspects is not None
+            and self.live_analysis_aspects.winfo_exists()
+        ):
+            aspects = core.format_aspects_table(tag_text, aspect_boundaries or [], aspect_names)
+            self.live_analysis_aspects.delete("1.0", "end")
+            self.live_analysis_aspects.insert("1.0", aspects)
 
         tab = self.studio_tabs.tab(self.studio_tabs.select(), "text") if self.studio_tabs.select() else "Review"
         show_tags = force_tags or tab == "Episode tags & MVPs"
@@ -883,7 +961,6 @@ class ReviewHelperApp(tk.Tk):
             self.live_analysis_var.set("The score boundaries do not match the installment rows. Check the boundary input.")
             return
 
-        tag_text = self.studio_tags_editor.get("1.0", "end-1c") if hasattr(self, "studio_tags_editor") else self.studio_tag_text
         summaries = core.summarize_episode_tags_by_segments(tag_text, segment_boundaries, names)
         chosen = self.tag_season_filter.get() if hasattr(self, "tag_season_filter") else "All installments"
         if chosen and chosen != "All installments":
