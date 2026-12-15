@@ -196,6 +196,25 @@ class DatabaseTests(unittest.TestCase):
         music_text = "\\n".join(row.get("Music", "") for row in database["Vinland Saga"])
         self.assertIsInstance(music_text, str)
 
+    def test_legacy_archive_review_cells_produce_category_scores(self):
+        archive = Path(__file__).resolve().parents[1] / "Anime.txt"
+        database = core.load_database(archive)
+        rows = database["Akashic Records of Bastard Magic Instructor"]
+        average = next(row for row in rows if row.get("Installment") == "Average")
+        parsed = core.parse_review_categories(average.get("Review", ""))
+        self.assertIn("Season 1", parsed)
+        self.assertEqual(parsed["Season 1"]["Main"], 4.75)
+        self.assertIn("Story / Plot", parsed["Season 1"])
+
+    def test_review_comparison_keeps_installment_parts_separate(self):
+        old = "=== Season 1 Part 1 ===\nMain: 6.0 / 10\n=== Season 1 Part 2 ===\nMain: 8.0 / 10"
+        new = "=== Season 1 Part 1 ===\nMain: 6.5 / 10\n=== Season 1 Part 2 ===\nMain: 7.5 / 10"
+        parsed = core.parse_review_categories(old)
+        self.assertEqual(parsed["Season 1 Part 1"]["Main"], 6.0)
+        self.assertEqual(parsed["Season 1 Part 2"]["Main"], 8.0)
+        differences = core.compare_review_categories(old, new, tolerance=1.0)
+        self.assertEqual(len(differences), 2)
+
     def test_actual_listexample_music_file(self):
         example = Path(__file__).resolve().parents[1] / "listexample.txt"
         tracks, warnings = core.parse_music_list(example.read_text(encoding="utf-8-sig"), "YouTube")
