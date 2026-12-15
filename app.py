@@ -974,7 +974,7 @@ class ReviewHelperApp(tk.Tk):
 
     def _refresh_studio_analysis(self, force_tags: bool = False) -> None:
         self._analysis_after_id = None
-        if not hasattr(self, "live_analysis_tree") or not self.live_analysis_tree.winfo_exists():
+        if getattr(self, "live_analysis_tree", None) is None or not self.live_analysis_tree.winfo_exists():
             return
         for item in self.live_analysis_tree.get_children():
             self.live_analysis_tree.delete(item)
@@ -1132,6 +1132,297 @@ class ReviewHelperApp(tk.Tk):
             if children:
                 self.library_tree.selection_set(children[0])
                 self._select_library_title()
+
+    def _open_arc_builder(self) -> None:
+        if not self.builder_rows or self.builder_selection >= len(self.builder_rows):
+            messagebox.showinfo("No review draft", "Calculate the review table before building arc ratings.")
+            return
+        row = self.builder_rows[self.builder_selection]
+        installment = str(row.get("Installment", ""))
+        if installment.casefold() == "average":
+            self._open_overall_arc_summary()
+            return
+        try:
+            scores = parse_float_list(self._studio_entry_value(self.studio_scores))
+        except ValueError as error:
+            messagebox.showerror("Episode scores unavailable", str(error))
+            return
+        if self.builder_selection >= len(self.builder_boundaries) - 1:
+            messagebox.showerror("Installment boundaries unavailable", "Rebuild the review table before rating arcs.")
+            return
+        segment_start = self.builder_boundaries[self.builder_selection]
+        segment_end = self.builder_boundaries[self.builder_selection + 1]
+        episode_count = segment_end - segment_start
+        if episode_count <= 0 or segment_end > len(scores):
+            messagebox.showerror("Invalid installment range", "The selected installment does not match the current episode scores.")
+            return
+
+        window = tk.Toplevel(self)
+        window.title(f"Build arc ratings — {installment}")
+        window.geometry("900x700")
+        window.minsize(760, 560)
+        window.transient(self)
+        window.grab_set()
+        panel = ttk.Frame(window, style="Panel.TFrame", padding=16)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(
+            panel, text=f"Arc ratings · {installment}",
+            style="Title.TLabel",
+        ).pack(anchor="w", pady=(0, 5))
+        ttk.Label(
+            panel,
+            text=f"Define cumulative episode boundaries for this installment (0 to {episode_count}). "
+                 "The app calculates each arc's preliminary average first; you can then enter the official score and MVP.",
+            style="PanelMuted.TLabel", wraplength=820, justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+
+        fields = ttk.Frame(panel, style="Panel.TFrame")
+        fields.pack(fill="x")
+        ttk.Label(fields, text="Arc boundaries", style="PanelMuted.TLabel").grid(row=0, column=0, sticky="w")
+        boundaries_entry = ttk.Entry(fields)
+        boundaries_entry.insert(0, f"0, {episode_count}")
+        boundaries_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+        ttk.Label(fields, text="Arc names (comma-separated)", style="PanelMuted.TLabel").grid(row=0, column=1, sticky="w")
+        names_entry = ttk.Entry(fields)
+        names_entry.insert(0, "Arc 1")
+        names_entry.grid(row=1, column=1, sticky="ew")
+        fields.columnconfigure(0, weight=1)
+        fields.columnconfigure(1, weight=2)
+
+        ttk.Label(
+            panel, text="Official ratings (comma-separated; prefilled with episode averages)",
+            style="PanelMuted.TLabel",
+        ).pack(anchor="w", pady=(12, 4))
+        ratings_entry = ttk.Entry(panel)
+        ratings_entry.pack(fill="x")
+        ratings_entry.insert(0, f"{sum(scores[segment_start:segment_end]) / episode_count:.2f}")
+
+        ttk.Label(
+            panel, text="Official arc MVPs (comma-separated, in arc order)",
+            style="PanelMuted.TLabel",
+        ).pack(anchor="w", pady=(12, 4))
+        mvps_entry = ttk.Entry(panel)
+        mvps_entry.pack(fill="x")
+
+        ttk.Label(
+            panel, text="Arc notes / review (separate multiple arcs with a line containing ---)",
+            style="PanelMuted.TLabel",
+        ).pack(anchor="w", pady=(12, 4))
+        notes_editor = self._make_text(panel, height=10)
+        notes_editor.pack(fill="both", expand=True, pady=(0, 8))
+
+        preview_var = tk.StringVar(value="Preliminary average will be shown here.")
+        ttk.Label(
+            panel, textvariable=preview_var, style="PanelMuted.TLabel",
+            wraplength=820, justify="left",
+        ).pack(anchor="w", pady=(0, 10))
+
+        def calculate_arcs(show_errors: bool = True):
+            try:
+                boundaries = parse_int_list(boundaries_entry.get())
+                if len(boundaries) < 2 or boundaries[0] != 0 or boundaries[-1] != episode_count:
+                    raise ValueError(f"Boundaries must start at 0 and end at {episode_count}.")
+                if any(left >= right for left, right in zip(boundaries, boundaries[1:])):
+                    raise ValueError("Arc boundaries must be strictly increasing.")
+                names = [name.strip() for name in names_entry.get().split(",") if name.strip()]
+                arc_count = len(boundaries) - 1
+                if len(names) != arc_count:
+                    raise ValueError(f"Enter exactly {arc_count} arc names.")
+                averages = []
+                for start, end in zip(boundaries, boundaries[1:]):
+                    values = scores[segment_start + start:segment_start + end]
+                    if not values:
+                        raise ValueError("Each arc must contain at least one episode.")
+                    averages.append(round(sum(values) / len(values), 2))
+                return boundaries, names, averages
+            except ValueError as error:
+                if show_errors:
+                    messagebox.showerror("Check the arc input", str(error), parent=window)
+                return None
+
+        def preview() -> None:
+            data = calculate_arcs()
+            if data is None:
+                return
+            boundaries, names, averages = data
+            lines = []
+            tag_text = self.studio_tags_editor.get("1.0", "end-1c")
+            for index, (name, start, end, average) in enumerate(
+                zip(names, boundaries, boundaries[1:], averages)
+            ):
+                first_episode = segment_start + start + 1
+                last_episode = segment_start + end
+                mvp_counts = core.arc_mvp_summary(tag_text, first_episode, last_episode)
+                mvp_text = ", ".join(f"{person} ×{count}" for person, count in mvp_counts) or "No episode MVPs"
+                lines.append(
+                    f"{name}: {average:.2f}/10 preliminary · episodes {first_episode}–{last_episode} · {mvp_text}"
+                )
+            preview_var.set("\n".join(lines))
+            ratings_entry.delete(0, "end")
+            ratings_entry.insert(0, ", ".join(f"{value:.2f}" for value in averages))
+
+        def apply() -> None:
+            data = calculate_arcs()
+            if data is None:
+                return
+            boundaries, names, averages = data
+            rating_text = ratings_entry.get().strip()
+            try:
+                ratings = parse_float_list(rating_text) if rating_text else list(averages)
+                if len(ratings) != len(averages):
+                    raise ValueError(f"Enter exactly {len(averages)} official ratings, or use the prefilled preliminary averages.")
+            except ValueError as error:
+                messagebox.showerror("Invalid arc ratings", str(error), parent=window)
+                return
+            mvp_names = [value.strip() for value in mvps_entry.get().split(",")]
+            mvp_names.extend([""] * (len(names) - len(mvp_names)))
+            note_blocks = re.split(r"^\s*---\s*$", notes_editor.get("1.0", "end-1c"), flags=re.M)
+            note_blocks.extend([""] * (len(names) - len(note_blocks)))
+            tag_text = self.studio_tags_editor.get("1.0", "end-1c")
+            built = []
+            for index, (name, start, end, rating, average) in enumerate(
+                zip(names, boundaries, boundaries[1:], ratings, averages)
+            ):
+                first_episode = segment_start + start + 1
+                last_episode = segment_start + end
+                notes = note_blocks[index].strip()
+                section = core.format_arc_section(
+                    name, first_episode, last_episode, rating, average,
+                    mvp_names[index], tag_text, notes,
+                )
+                built.append({
+                    "name": name, "start": first_episode, "end": last_episode,
+                    "rating": rating, "average": average, "mvp": mvp_names[index],
+                    "notes": notes, "text": section,
+                })
+            self.builder_arcs[installment] = built
+            row["Arcs"] = "\n\n".join(arc["text"] for arc in built)
+            if self.builder_selection == self.builder_rows.index(row):
+                editor = self.studio_editors["Arcs"]
+                editor.delete("1.0", "end")
+                editor.insert("1.0", str(row["Arcs"]))
+            self._populate_studio_tree()
+            self._set_status(f"Added {len(built)} guided arc rating(s) to {installment}.")
+            window.destroy()
+
+        action_row = ttk.Frame(panel, style="Panel.TFrame")
+        action_row.pack(fill="x")
+        ttk.Button(action_row, text="Preview averages", command=preview).pack(side="left")
+        ttk.Button(action_row, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(
+            action_row, text="Apply arc ratings", style="Accent.TButton", command=apply,
+        ).pack(side="right", padx=(0, 8))
+        preview()
+
+    def _open_overall_arc_summary(self) -> None:
+        arcs = [
+            arc
+            for row in self.builder_rows
+            if str(row.get("Installment", "")).casefold() != "average"
+            for arc in self.builder_arcs.get(str(row.get("Installment", "")), [])
+        ]
+        if not arcs:
+            messagebox.showinfo(
+                "No arc ratings yet",
+                "Build the arc ratings for each installment first. The Average row will then combine and rank them.",
+            )
+            return
+        window = tk.Toplevel(self)
+        window.title("Overall arc ranking and MVPs")
+        window.geometry("760x560")
+        window.minsize(640, 440)
+        window.transient(self)
+        window.grab_set()
+        panel = ttk.Frame(window, style="Panel.TFrame", padding=16)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text="Overall arcs and MVPs", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            panel,
+            text="Rank every arc using its number, then enter the overall show MVP. Episode MVP totals and official arc-MVP totals are calculated automatically.",
+            style="PanelMuted.TLabel", wraplength=700, justify="left",
+        ).pack(anchor="w", pady=(4, 12))
+        arc_lines = []
+        for index, arc in enumerate(arcs, 1):
+            arc_lines.append(
+                f'{index}. {arc["name"]} [{arc["start"]}–{arc["end"]}] · '
+                f'{float(arc["rating"]):.2f}/10 (episode avg {float(arc["average"]):.2f})'
+            )
+        ttk.Label(
+            panel, text="\n".join(arc_lines), style="Panel.TLabel",
+            wraplength=700, justify="left",
+        ).pack(anchor="w", pady=(0, 14))
+        ttk.Label(panel, text="Official MVP of the show", style="PanelMuted.TLabel").pack(anchor="w")
+        show_mvp_entry = ttk.Entry(panel)
+        show_mvp_entry.pack(fill="x", pady=(4, 12))
+        ttk.Label(
+            panel, text=f"Arc ranking (enter all numbers 1–{len(arcs)}, best first)",
+            style="PanelMuted.TLabel",
+        ).pack(anchor="w")
+        ranking_entry = ttk.Entry(panel)
+        ranking_entry.pack(fill="x", pady=(4, 14))
+        ranking_entry.insert(0, ", ".join(str(index) for index in range(1, len(arcs) + 1)))
+
+        def apply() -> None:
+            try:
+                ranking = parse_int_list(ranking_entry.get())
+                if len(ranking) != len(arcs) or sorted(ranking) != list(range(1, len(arcs) + 1)):
+                    raise ValueError(f"Rank each arc exactly once using numbers 1 to {len(arcs)}.")
+            except ValueError as error:
+                messagebox.showerror("Invalid arc ranking", str(error), parent=window)
+                return
+            ranked = [arcs[index - 1] for index in ranking]
+            _, episode_mvps = core.parse_episode_tags(
+                self.studio_tags_editor.get("1.0", "end-1c")
+            )
+            official_counts: dict[str, int] = {}
+            for arc in arcs:
+                name = str(arc.get("mvp", "")).strip()
+                if name:
+                    official_counts[name] = official_counts.get(name, 0) + 1
+            official_text = ", ".join(
+                f"{name} [x{count}]" for name, count in
+                sorted(official_counts.items(), key=lambda item: (-item[1], item[0].casefold()))
+            ) or "None."
+            episode_text = "\n".join(
+                f" : {index} : {name}: {count}."
+                for index, (name, count) in enumerate(episode_mvps.most_common(), 1)
+            ) or "No episode MVP entries."
+            lines = [
+                "** Arcs **",
+                *(
+                    f'{index}. {arc["name"]} [{arc["start"]} - {arc["end"]}] '
+                    f'({float(arc["rating"]):.2f}/10 · AVG: {float(arc["average"]):.2f})'
+                    for index, arc in enumerate(ranked, 1)
+                ),
+                "",
+                "** MVPs: **",
+                f'- Official MVP: {show_mvp_entry.get().strip() or "Not specified"}',
+                f"- Official MVPs by count: {official_text}",
+                "- MVPs by count:",
+                episode_text,
+            ]
+            output = "\n".join(lines)
+            average_row = next(
+                (row for row in self.builder_rows if str(row.get("Installment", "")).casefold() == "average"),
+                None,
+            )
+            if average_row is not None:
+                average_row["Arcs"] = output
+                if self.builder_selection == self.builder_rows.index(average_row):
+                    editor = self.studio_editors["Arcs"]
+                    editor.delete("1.0", "end")
+                    editor.insert("1.0", output)
+            self._populate_studio_tree()
+            self._set_status("Overall arc ranking and MVP summary applied to the Average row.")
+            window.destroy()
+
+        actions = ttk.Frame(panel, style="Panel.TFrame")
+        actions.pack(fill="x", side="bottom")
+        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(
+            actions, text="Apply overall arc summary",
+            style="Accent.TButton", command=apply,
+        ).pack(side="right", padx=(0, 8))
 
     def _apply_studio_scenes(self) -> None:
         if not self.builder_rows:
