@@ -701,6 +701,8 @@ class ReviewHelperApp(tk.Tk):
                 for field in ("Review", "Music", "Arcs", "Favourite Scenes", "History"):
                     if previous.get(field):
                         row[field] = previous[field]
+                if "Music Worthy" in previous:
+                    row["Music Worthy"] = previous["Music Worthy"]
         self.builder_rows = rows
         self._update_average_music()
         self.builder_metadata = metadata
@@ -747,9 +749,10 @@ class ReviewHelperApp(tk.Tk):
             self._studio_loading = False
         is_average = str(row.get("Installment", "")) == "Average"
         music_value = str(row.get("Music", "")).strip()
-        is_worthy = bool(music_value and music_value.casefold() not in {
+        inferred_worthy = bool(music_value and music_value.casefold() not in {
             "unworthy", "unworthy.", "no information available.",
         })
+        is_worthy = bool(row.get("Music Worthy", inferred_worthy))
         self.studio_music_worthy.set(is_worthy and not is_average)
         if is_average:
             self.studio_music_toggle.state(["disabled"])
@@ -778,7 +781,9 @@ class ReviewHelperApp(tk.Tk):
         for field, editor in self.studio_editors.items():
             value = editor.get("1.0", "end-1c").strip()
             if field == "Music" and not is_average and hasattr(self, "studio_music_worthy"):
-                value = value if self.studio_music_worthy.get() else "Unworthy."
+                is_worthy = self.studio_music_worthy.get()
+                row["Music Worthy"] = is_worthy
+                value = value if is_worthy else "Unworthy."
             row[field] = value
         if not is_average:
             self._update_average_music()
