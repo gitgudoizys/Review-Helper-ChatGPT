@@ -284,11 +284,20 @@ class ReviewHelperApp(tk.Tk):
 
     def _tree(self, parent: tk.Widget, columns: tuple[str, ...], headings: tuple[str, ...],
               widths: tuple[int, ...]) -> ttk.Treeview:
-        tree = ttk.Treeview(parent, columns=columns, show="headings", selectmode="browse")
+        container = ttk.Frame(parent, style="Panel.TFrame")
+        container.pack(fill="both", expand=True)
+        tree = ttk.Treeview(container, columns=columns, show="headings", selectmode="browse")
         for column, heading, width in zip(columns, headings, widths):
             tree.heading(column, text=heading)
             tree.column(column, width=width, minwidth=60, stretch=column == columns[0], anchor="w")
-        tree.pack(fill="both", expand=True)
+        vertical = ttk.Scrollbar(container, orient="vertical", command=tree.yview)
+        horizontal = ttk.Scrollbar(container, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        container.rowconfigure(0, weight=1)
+        container.columnconfigure(0, weight=1)
         return tree
 
     def _open_title_from_tree(self, tree: ttk.Treeview) -> None:
