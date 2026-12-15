@@ -106,6 +106,61 @@ class DatabaseTests(unittest.TestCase):
             "0/10 worthy, or 0.00%.\nComposers: Composer",
         )
 
+    def test_aspects_table_rows_are_structured_and_include_unmarked_episodes(self):
+        rows = core.build_aspects_table_rows(
+            "asps1: main++-, sp-, humor++\nasps3: char+",
+            [0, 3], ["Season 1"],
+        )
+        self.assertEqual(rows[0][0], "section")
+        self.assertEqual(rows[1][1][0], "asps1")
+        self.assertEqual(rows[2][1][0], "asps2")
+        self.assertTrue(all(len(values) == 1 + len(core.SHORT_CATEGORIES) for _, values in rows))
+        self.assertEqual(rows[-1][1][0], "OVR")
+        self.assertEqual(rows[-1][1][1], "2/1")
+        self.assertEqual(rows[-1][1][2], "/1")
+
+    def test_episode_tags_are_extracted_from_review_fields_in_episode_order(self):
+        reviews = [
+            "Episode notes\n{3}\nasps3: char+\nmvp3: Bob.\n",
+            r"{1}\nasps1: main++-\nmvp1: Alice. Bob.\n{2}\nasps2: sp-\nmvp2: Cara.",
+        ]
+        result = core.extract_episode_tags_from_reviews(reviews)
+        self.assertEqual(
+            result,
+            "asps1: main++-\nmvp1: Alice. Bob.\nasps2: sp-\nmvp2: Cara.\nasps3: char+\nmvp3: Bob.",
+        )
+        parsed, mvps = core.parse_episode_tags(result)
+        self.assertEqual(parsed[1]["main"], (2, 1))
+        self.assertEqual(parsed[2]["sp"], (0, 1))
+        self.assertEqual(mvps["Bob"], 2)
+
+    def test_favourite_scenes_can_be_saved_as_one_multi_season_list(self):
+        text = "s1e1 - 21:22 {S+}, s1e4 - 12:10 {X}, s2e3 - 12:33 {A+}, s2e4 - 10:00 {X}"
+        self.assertEqual(
+            core.format_favourite_scenes_unified(text),
+            "s1e1 - 21:22 {S+}, s1e4 - 12:10 {X}, s2e3 - 12:33 {A+}, s2e4 - 10:00 {X}",
+        )
+
+    def test_review_matching_includes_categories_from_multiple_seasons(self):
+        old = (
+            "=== Season 1 ===\nMain: 6.0 / 10\nCharacters: 7.0 / 10\n"
+            "=== Season 2 ===\nMain: 8.0 / 10\nCharacters: 9.0 / 10"
+        )
+        new = (
+            "=== Season 1 ===\nMain: 6.5 / 10\nCharacters: 7.5 / 10\n"
+            "=== Season 2 ===\nMain: 8.5 / 10\nCharacters: 8.5 / 10"
+        )
+        parsed = core.parse_review_categories(new)
+        self.assertEqual(set(parsed), {"Season 1", "Season 2"})
+        archive = {
+            "Two-season title": [{
+                "Installment": "Average", "Review": old, "Score": "7.0/10",
+            }]
+        }
+        matches = core.find_similar_review_matches(archive, new, tolerance=1.0)
+        self.assertEqual(len(matches), 4)
+        self.assertEqual({match["section"] for match in matches}, {"Season 1", "Season 2"})
+
     def test_episode_tags_and_template(self):
         data, mvps = core.parse_episode_tags("mvp1: Alice. Bob.\nasps1: main++-, wb+\nasps2: main-\n")
         self.assertEqual(data[1]["main"], (2, 1))
@@ -145,6 +200,26 @@ class DatabaseTests(unittest.TestCase):
         self.assertIn("Overall music details…", app_source)
         self.assertIn("live_analysis_tolerance = ttk.Spinbox", app_source)
         self.assertIn("def _update_average_music(self)", app_source)
+
+    def test_review_studio_does_not_save_blank_widgets_over_previous_installment(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        save_start = app_source.index("    def _save_studio_fields(")
+        save_end = app_source.index("    def _sync_episode_tags_from_reviews(", save_start)
+        save_method = app_source[save_start:save_end]
+        self.assertIn("loaded_index = self._studio_loaded_row_index", save_method)
+        self.assertIn("self.builder_rows[loaded_index]", save_method)
+        self.assertNotIn("self.builder_rows[self.builder_selection]", save_method)
+        self.assertIn("self._studio_loaded_row_index = None", app_source)
+
+    def test_review_studio_shows_grid_and_reuses_review_episode_markers(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        self.assertIn('aspect_columns = ("episode", *core.SHORT_CATEGORIES)', app_source)
+        self.assertIn("core.build_aspects_table_rows(", app_source)
+        self.assertIn("core.extract_episode_tags_from_reviews(reviews)", app_source)
+        self.assertIn('text="Create / Update Table"', app_source)
+        self.assertIn('text="Save Table…"', app_source)
+        self.assertIn('text="Add to Database…"', app_source)
+        self.assertIn('text="Open OST file renamer…"', app_source)
 
     def test_scene_formatter(self):
         full, grouped, overall = core.format_favourite_scenes(
