@@ -31,8 +31,10 @@ On Linux, install the system Tk package if it is missing (for example,
   arcs, music, favourite scenes, full review, and watch history. Wrapped table
   continuations are kept as line breaks so multi-paragraph reviews remain readable.
 - **Review Studio** — the main guided review workflow. Paste episode scores and
-  installment boundaries, then work on reviews, episode tags/MVPs, music, arcs,
-  favourite scenes, and watch history in one place. Draft content is kept when
+  installment boundaries to see live per-installment and overall averages, then
+  use **Calculate & build review table** to create editable rows. Work on reviews,
+  episode tags/MVPs, music, arcs, favourite scenes, and watch history in one place.
+  Draft content is kept when
   navigating to another workspace and back. Episode tags and MVP totals are
   grouped by each installment boundary; Average Review category scores trigger
   an automatic search across the whole archive while you type. Close matches
