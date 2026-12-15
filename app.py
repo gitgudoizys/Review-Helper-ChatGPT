@@ -61,6 +61,8 @@ class ReviewHelperApp(tk.Tk):
         self.builder_music_total_tracks = ""
         self.builder_music_composers = ""
         self.live_analysis_window: tk.Toplevel | None = None
+        self.live_analysis_notebook: ttk.Notebook | None = None
+        self.live_analysis_aspects_page: ttk.Frame | None = None
         self._analysis_after_id = None
         self._studio_loading = False
         self._history_state_loaded = False
@@ -743,6 +745,12 @@ class ReviewHelperApp(tk.Tk):
             text="Build overall arc summary…" if is_average else "Build arc ratings…"
         )
         self._load_studio_history_state()
+        if (
+            str(row.get("Installment", "")).casefold() == "average"
+            and self.live_analysis_notebook is not None
+            and self.live_analysis_aspects_page is not None
+        ):
+            self.live_analysis_notebook.select(self.live_analysis_aspects_page)
         if not self.studio_scene_title.get().strip():
             self.studio_scene_title.insert(0, self.studio_title.get().strip())
         self._refresh_studio_analysis()
@@ -941,6 +949,13 @@ class ReviewHelperApp(tk.Tk):
         aspects_page = ttk.Frame(notebook, style="Panel.TFrame", padding=10)
         notebook.add(matches_page, text="Review comparisons")
         notebook.add(aspects_page, text="Preliminary Aspects Table")
+        self.live_analysis_notebook = notebook
+        self.live_analysis_aspects_page = aspects_page
+        if (
+            self.builder_rows
+            and str(self.builder_rows[min(self.builder_selection, len(self.builder_rows) - 1)].get("Installment", "")).casefold() == "average"
+        ):
+            notebook.select(aspects_page)
 
         ttk.Label(
             matches_page, text="Archived category matches (double-click a title to open it in the Library).",
@@ -973,6 +988,8 @@ class ReviewHelperApp(tk.Tk):
         self.live_analysis_window = None
         self.live_analysis_tree = None
         self.live_analysis_aspects = None
+        self.live_analysis_notebook = None
+        self.live_analysis_aspects_page = None
 
     def _refresh_studio_analysis(self, force_tags: bool = False) -> None:
         self._analysis_after_id = None
