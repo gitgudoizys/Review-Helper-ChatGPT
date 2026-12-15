@@ -924,6 +924,10 @@ class ReviewHelperApp(tk.Tk):
         composer_entry.insert(0, self.builder_music_composers)
         actions = ttk.Frame(panel, style="Panel.TFrame")
         actions.pack(fill="x")
+        ttk.Button(
+            actions, text="Open OST file renamer…",
+            command=self._open_studio_music_renamer,
+        ).pack(side="left")
         def apply() -> None:
             total_text = total_entry.get().strip()
             try:
@@ -943,6 +947,25 @@ class ReviewHelperApp(tk.Tk):
             actions, text="Apply overall music details",
             style="Accent.TButton", command=apply,
         ).pack(side="right", padx=(0, 8))
+
+    def _open_studio_music_renamer(self) -> None:
+        window = tk.Toplevel(self)
+        window.title("Review Studio — OST file renamer")
+        window.geometry("1100x720")
+        window.minsize(900, 560)
+        window.transient(self)
+        panel = ttk.Frame(window, style="Panel.TFrame", padding=14)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(
+            panel, text="OST file renamer",
+            style="Title.TLabel",
+        ).pack(anchor="w", pady=(0, 8))
+        ttk.Label(
+            panel,
+            text="Paste the OST entries from your Music fields, preview the filename changes, then apply only conflict-free renames.",
+            style="PanelMuted.TLabel", wraplength=1000, justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+        self._build_music_renamer(panel)
 
     def _studio_editor_changed(self, event=None) -> None:
         self._save_studio_fields(silent=True)
@@ -1576,26 +1599,28 @@ class ReviewHelperApp(tk.Tk):
             messagebox.showinfo("No review draft", "Calculate the review table first.")
             return
         try:
-            full, grouped, overall = core.format_favourite_scenes(
+            scene_text = self.studio_scene_input.get("1.0", "end-1c")
+            # Validate each season-coded entry and keep the entire list intact.
+            core.format_favourite_scenes(
                 self.studio_scene_title.get().strip() or self.studio_title.get().strip(),
-                self.studio_scene_input.get("1.0", "end-1c"),
+                scene_text,
             )
+            unified = core.format_favourite_scenes_unified(scene_text)
         except ValueError as error:
             messagebox.showerror("Could not format scenes", str(error))
             return
         for row in self.builder_rows:
-            if row["Installment"] == "Average":
-                row["Favourite Scenes"] = overall
-            else:
-                row["Favourite Scenes"] = grouped.get(str(row["Installment"]), "")
-        preview = [full or "No graded scenes to display.", ""]
-        preview.extend(f"{installment}: {value}" for installment, value in grouped.items())
+            row["Favourite Scenes"] = (
+                unified if str(row.get("Installment", "")).casefold() == "average" else ""
+            )
         self.studio_scene_output.delete("1.0", "end")
-        self.studio_scene_output.insert("1.0", "\n".join(preview))
-        self.studio_scene_state = {"title": self.studio_scene_title.get(),
-                                   "input": self.studio_scene_input.get("1.0", "end-1c")}
+        self.studio_scene_output.insert("1.0", unified or "No scenes entered.")
+        self.studio_scene_state = {
+            "title": self.studio_scene_title.get(),
+            "input": scene_text,
+        }
         self._populate_studio_tree()
-        self._set_status("Favourite scenes have been assigned to installment rows and the Average row.")
+        self._set_status("The complete season-aware Favourite Scenes list was saved to the Average row.")
 
     def _clear_studio_scenes(self) -> None:
         if not self.builder_rows:
@@ -1742,6 +1767,7 @@ class ReviewHelperApp(tk.Tk):
         self.builder_metadata = {}
         self.builder_boundaries = []
         self.builder_installment_types = []
+        self._studio_loaded_row_index = None
         self.studio_inputs = {}
         self.studio_tag_text = ""
         self.studio_scene_state = {"title": "", "input": ""}
@@ -1761,13 +1787,10 @@ class ReviewHelperApp(tk.Tk):
         notebook = ttk.Notebook(self.content)
         notebook.pack(fill="both", expand=True)
         formatter = ttk.Frame(notebook, style="Panel.TFrame", padding=14)
-        music_rename = ttk.Frame(notebook, style="Panel.TFrame", padding=14)
         episode_rename = ttk.Frame(notebook, style="Panel.TFrame", padding=14)
         notebook.add(formatter, text="OST formatter")
-        notebook.add(music_rename, text="Music file renamer")
         notebook.add(episode_rename, text="Episode file renamer")
         self._build_ost_formatter(formatter)
-        self._build_music_renamer(music_rename)
         self._build_episode_renamer(episode_rename)
 
     def _build_ost_formatter(self, parent: ttk.Frame) -> None:
@@ -1935,7 +1958,8 @@ class ReviewHelperApp(tk.Tk):
             return
         if which == "music":
             self.music_plan = []
-            self._fill_plan_tree(self.music_plan_tree, [])
+            if getattr(self, "music_plan_tree", None) is not None and self.music_plan_tree.winfo_exists():
+                self._fill_plan_tree(self.music_plan_tree, [])
         else:
             self.episode_plan = []
             self._fill_plan_tree(self.episode_plan_tree, [])
