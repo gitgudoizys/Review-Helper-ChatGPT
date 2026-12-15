@@ -196,7 +196,7 @@ def parse_review_categories(text: str) -> dict[str, dict[str, float]]:
     """
     normalized = restore_escaped_newlines(text)
     heading_re = re.compile(
-        r"===\\s*(Season|Movie|OVA)\\s+(\\d+)(?:\\s+Part\\s+\\d+)?[^=]*===",
+        r"===\s*(Season|Movie|OVA)\s+(\d+)(?:\s+Part\s+\d+)?[^=]*===",
         re.I,
     )
     aliases = {
@@ -206,12 +206,23 @@ def parse_review_categories(text: str) -> dict[str, dict[str, float]]:
         "worldbuilding": "World-building",
         "world building": "World-building",
         "fan service toleration": "Fan-service Toleration",
+        "fanservice toleration": "Fan-service Toleration",
     }
-    categories = sorted(CATEGORIES, key=len, reverse=True)
-    category_pattern = "|".join(re.escape(category) for category in categories)
+    category_patterns = [
+        r"Story\s*/\s*Plot",
+        r"Non[- ]?Plot",
+        r"Humou?r",
+        r"Fan[- ]?service\s+Toleration",
+        r"World[- ]?building",
+    ]
+    covered = {"story / plot", "non-plot", "humor", "fan-service toleration", "world-building"}
+    category_patterns.extend(
+        re.escape(category) for category in sorted(CATEGORIES, key=len, reverse=True)
+        if category.casefold() not in covered
+    )
     score_re = re.compile(
-        r"(?<![A-Za-z])(?P<category>" + category_pattern +
-        r")\\s*(?::|[-–—])\\s*(?P<score>\\d+(?:\\.\\d+)?)\\s*/\\s*10\\b",
+        r"(?<![A-Za-z])(?P<category>" + "|".join(category_patterns) +
+        r")\s*(?::|[-–—])\s*(?P<score>\d+(?:\.\d+)?)\s*/\s*10\b",
         re.I,
     )
     headings = list(heading_re.finditer(normalized))
@@ -222,7 +233,7 @@ def parse_review_categories(text: str) -> dict[str, dict[str, float]]:
             None,
         )
         section = f"{heading.group(1).title()} {heading.group(2)}" if heading else "Overall"
-        raw_category = match.group("category").casefold()
+        raw_category = re.sub(r"\s+", " ", match.group("category").casefold()).strip()
         canonical = next(
             (category for category in CATEGORIES if category.casefold() == raw_category),
             aliases.get(raw_category, match.group("category")),
