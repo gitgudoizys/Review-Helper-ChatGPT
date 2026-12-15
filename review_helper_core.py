@@ -180,39 +180,55 @@ def find_shows_by_score(database: dict[str, list[dict[str, str]]],
     return sorted(matches, key=lambda item: (abs(item[2] - target_score), -item[2], item[0].casefold()))
 
 
+def restore_escaped_newlines(value: object) -> str:
+    """Turn literal backslash-n archive markers into real display newlines."""
+    text = str(value if value is not None else "")
+    return (text.replace("\r\n", "\n").replace("\r", "\n")
+                .replace("\\r\\n", "\n").replace("\\n", "\n"))
+
+
 def parse_review_categories(text: str) -> dict[str, dict[str, float]]:
-    """Read category ratings from review text, including table cells flattened by
-    old exports. A category is identified by its exact label followed by x/10;
-    headings determine its Season/Movie/OVA bucket.
+    """Parse category scores from both modern and legacy review formats.
+
+    Older archive entries use either "Category: 8.5 / 10" or
+    "Category - 8.5/10". Fixed-width database rows store line breaks as
+    literal backslash-n markers; normalize those before matching.
     """
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    heading_re = re.compile(r"===\s*(Season|Movie|OVA)\s+(\d+)(?:\s+Part\s+\d+)?[^=]*===", re.I)
+    normalized = restore_escaped_newlines(text)
+    heading_re = re.compile(
+        r"===\\s*(Season|Movie|OVA)\\s+(\\d+)(?:\\s+Part\\s+\\d+)?[^=]*===",
+        re.I,
+    )
+    aliases = {
+        "humour": "Humor",
+        "non plot": "Non-Plot",
+        "nonplot": "Non-Plot",
+        "worldbuilding": "World-building",
+        "world building": "World-building",
+        "fan service toleration": "Fan-service Toleration",
+    }
     categories = sorted(CATEGORIES, key=len, reverse=True)
+    category_pattern = "|".join(re.escape(category) for category in categories)
     score_re = re.compile(
-        r"(?<![A-Za-z])(?P<category>" + "|".join(re.escape(cat) for cat in categories) +
-        r")\s*:\s*(?P<score>\d+(?:\.\d+)?)\s*/\s*10\b",
+        r"(?<![A-Za-z])(?P<category>" + category_pattern +
+        r")\\s*(?::|[-–—])\\s*(?P<score>\\d+(?:\\.\\d+)?)\\s*/\\s*10\\b",
         re.I,
     )
     headings = list(heading_re.finditer(normalized))
     sections: dict[str, dict[str, float]] = {}
     for match in score_re.finditer(normalized):
-        heading = None
-        for candidate in reversed(headings):
-            if candidate.start() <= match.start():
-                heading = candidate
-                break
-        if heading:
-            section = f"{heading.group(1).title()} {heading.group(2)}"
-        else:
-            section = "Overall"
+        heading = next(
+            (candidate for candidate in reversed(headings) if candidate.start() <= match.start()),
+            None,
+        )
+        section = f"{heading.group(1).title()} {heading.group(2)}" if heading else "Overall"
+        raw_category = match.group("category").casefold()
         canonical = next(
-            (category for category in CATEGORIES if category.casefold() == match.group("category").casefold()),
-            match.group("category"),
+            (category for category in CATEGORIES if category.casefold() == raw_category),
+            aliases.get(raw_category, match.group("category")),
         )
         sections.setdefault(section, {})[canonical] = float(match.group("score"))
     return sections
-
-
 def compare_review_categories(old_review: str, new_review: str,
                               tolerance: float = 1.0) -> list[dict[str, object]]:
     old = parse_review_categories(old_review)
@@ -361,6 +377,104 @@ def arc_mvp_summary(text: str, start_episode: int, end_episode: int, limit: int 
         if start_episode <= episode <= end_episode:
             counts.update(name.strip() for name in match.group(2).split(".") if name.strip())
     return counts.most_common(limit)
+
+
+def _format_count(plus: int, minus: int) -> str:
+    if plus == 0 and minus == 0:
+        return "/"
+    if plus == 0:
+        return f"/{minus}"
+    if minus == 0:
+        return f"{plus}/"
+    return f"{plus}/{minus}"
+
+
+def format_aspects_table(
+    text: str,
+    boundaries: Sequence[int],
+    installment_names: Sequence[str],
+) -> str:
+    """Recreate the legacy preliminary per-installment ASPS table."""
+    points = [int(point) for point in boundaries]
+    if len(points) != len(installment_names) + 1 or not points:
+        return "Enter valid installment boundaries to build the aspects table."
+    episode_data, _ = parse_episode_tags(text)
+    headers = ["Episode", *SHORT_CATEGORIES]
+    sections: list[str] = []
+    for index, name in enumerate(installment_names):
+        first_episode, last_episode = points[index] + 1, points[index + 1]
+        episode_numbers = [
+            episode for episode in sorted(episode_data)
+            if first_episode <= episode <= last_episode
+        ]
+        if not episode_numbers:
+            continue
+        sections.append(f"{name} (episodes {first_episode}–{last_episode})")
+        sections.append(" | ".join(headers))
+        totals = {category: [0, 0] for category in SHORT_CATEGORIES}
+        for episode in episode_numbers:
+            values = episode_data[episode]
+            row = [f"asps{episode}"]
+            for category in SHORT_CATEGORIES:
+                positive, negative = values.get(category, (0, 0))
+                totals[category][0] += positive
+                totals[category][1] += negative
+                row.append(_format_count(positive, negative))
+            sections.append(" | ".join(row))
+        sections.append(" | ".join([
+            "OVR", *(_format_count(*totals[category]) for category in SHORT_CATEGORIES)
+        ]))
+        sections.append("")
+    return "\n".join(sections).rstrip() if sections else (
+        "No ASPS markers found. Paste aspsN: category++-, category+, etc. in Episode tags & MVPs."
+    )
+
+
+def format_arc_section(
+    name: str,
+    start_episode: int,
+    end_episode: int,
+    official_rating: float,
+    preliminary_average: float,
+    official_mvp: str,
+    episode_tags: str = "",
+    notes: str = "",
+) -> str:
+    """Format one arc using the legacy heading, preliminary score, and MVP prompts."""
+    mvp_summary = arc_mvp_summary(episode_tags, start_episode, end_episode)
+    counted_mvps = ", ".join(f"{person}: {count}" for person, count in mvp_summary) or "None."
+    lines = [
+        f"=== {name} ({start_episode} - {end_episode}): {official_rating:.2f}/10 "
+        f"(AVG: {preliminary_average:.2f}) ===",
+        f"Official MVP of the arc: {official_mvp.strip() or 'Not specified'}.",
+        f"MVPs of the arc: {counted_mvps}",
+    ]
+    if notes.strip():
+        lines.extend(["", notes.strip()])
+    return "\n".join(lines)
+
+
+def music_average(
+    installment_rows: Sequence[dict[str, object]],
+    total_tracks: int | None = None,
+    composers: str = "",
+) -> str:
+    """Build the Average music cell from qualifying installment track lists."""
+    worthy_count = 0
+    for row in installment_rows:
+        value = str(row.get("Music", "")).strip()
+        if not value or value.casefold() in {"unworthy.", "unworthy", "no information available."}:
+            continue
+        worthy_count += sum(1 for line in value.splitlines() if line.strip())
+    if worthy_count == 0:
+        return "Unworthy.\nComposers: Irrelevant."
+    composer_text = composers.strip() or "Not entered."
+    if total_tracks is None or total_tracks <= 0:
+        summary = f"{worthy_count} worthy tracks."
+    else:
+        percentage = round(worthy_count / total_tracks * 100, 2)
+        summary = f"{worthy_count}/{total_tracks} worthy, or {percentage:.2f}%."
+    return f"{summary}\nComposers: {composer_text}"
 
 
 def format_favourite_scenes(show_name: str, scenes_text: str) -> tuple[str, dict[str, str], str]:
