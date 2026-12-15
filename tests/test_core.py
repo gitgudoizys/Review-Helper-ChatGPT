@@ -168,6 +168,7 @@ class DatabaseTests(unittest.TestCase):
         template = core.review_template(3, 2)
         self.assertIn("mvp3:", template)
         self.assertIn("asps4:", template)
+        self.assertLess(template.index("asps3:"), template.index("mvp3:"))
 
     def test_arc_mvp_summary(self):
         data = "mvp1: Alice. Bob.\nmvp2: Alice.\nmvp3: Cara.\n"
