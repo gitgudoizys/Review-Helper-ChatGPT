@@ -57,6 +57,10 @@ class ReviewHelperApp(tk.Tk):
         self.studio_watch_states: dict[str, dict[str, str]] = {}
         self.builder_boundaries: list[int] = []
         self.builder_installment_types: list[str] = []
+        self.builder_arcs: dict[str, list[dict[str, object]]] = {}
+        self.builder_music_total_tracks = ""
+        self.builder_music_composers = ""
+        self.live_analysis_window: tk.Toplevel | None = None
         self._analysis_after_id = None
         self._studio_loading = False
         self._history_state_loaded = False
@@ -117,9 +121,20 @@ class ReviewHelperApp(tk.Tk):
         tk.Label(brand, text="HELPER  /  DESKTOP", bg="#0c1421", fg=ACCENT, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(2, 0))
         tk.Label(self.sidebar, text="WORKSPACE", bg="#0c1421", fg="#6e8098", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=20, pady=(0, 8))
         self.nav_buttons: dict[str, ttk.Button] = {}
-        for label in ("Overview", "Library", "Review Studio", "Music & Files", "Review Tools"):
-            button = ttk.Button(self.sidebar, text=label, style="Nav.TButton", command=lambda name=label: self.show_view(name))
-            button.pack(fill="x", padx=10, pady=2)
+        navigation = (
+            ("Overview", 0),
+            ("Review Studio", 0),
+            ("Music & Files", 0),
+            ("Review Tools", 0),
+            ("Library", 1),
+        )
+        for label, depth in navigation:
+            display_label = "Browse Your Archive" if label == "Library" else label
+            button = ttk.Button(
+                self.sidebar, text=display_label, style="Nav.TButton",
+                command=lambda name=label: self.show_view(name),
+            )
+            button.pack(fill="x", padx=(23 if depth else 10), pady=2)
             self.nav_buttons[label] = button
         bottom = tk.Frame(self.sidebar, bg="#0c1421")
         bottom.pack(side="bottom", fill="x", padx=15, pady=18)
@@ -172,7 +187,7 @@ class ReviewHelperApp(tk.Tk):
         self.current_view = name
         for child in self.content.winfo_children():
             child.destroy()
-        self.heading.config(text=name)
+        self.heading.config(text="Browse Your Archive" if name == "Library" else name)
         for key, button in self.nav_buttons.items():
             button.configure(style="Accent.TButton" if key == name else "Nav.TButton")
         builders = {"Overview": self._build_overview, "Library": self._build_library,
@@ -287,32 +302,56 @@ class ReviewHelperApp(tk.Tk):
             self._select_library_title()
 
     def _build_library(self) -> None:
-        self._page_intro("Browse your archive", "Search every title and inspect each saved installment, review, and music entry.")
+        self._page_intro(
+            "Browse Your Archive",
+            "Search the archive, then switch between a title's installments without scrolling through a second table.",
+        )
         search_row = ttk.Frame(self.content)
         search_row.pack(fill="x", pady=(0, 12))
         self.library_filter = ttk.Entry(search_row)
         self.library_filter.pack(side="left", fill="x", expand=True)
         self.library_filter.bind("<KeyRelease>", lambda event: self._filter_library())
-        ttk.Button(search_row, text="Clear", command=lambda: (self.library_filter.delete(0, "end"), self._filter_library())).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            search_row, text="Clear",
+            command=lambda: (self.library_filter.delete(0, "end"), self._filter_library()),
+        ).pack(side="left", padx=(8, 0))
+
         split = ttk.Panedwindow(self.content, orient="horizontal")
         split.pack(fill="both", expand=True)
         left = ttk.Frame(split, style="Panel.TFrame", padding=10)
         right = ttk.Frame(split, style="Panel.TFrame", padding=12)
         split.add(left, weight=3)
         split.add(right, weight=5)
-        self.library_tree = self._tree(left, ("title", "score", "status", "count"),
-            ("Title", "Score", "Status", "Parts"), (290, 70, 90, 55))
+
+        self.library_tree = self._tree(
+            left, ("title", "score", "status", "count"),
+            ("Title", "Score", "Status", "Parts"), (290, 70, 90, 55),
+        )
         self.library_tree.bind("<<TreeviewSelect>>", lambda event: self._select_library_title())
-        self.library_detail_title = ttk.Label(right, text="Select a title", style="Panel.TLabel", font=("Segoe UI Semibold", 15))
+        self.library_detail_title = ttk.Label(
+            right, text="Select a title", style="Panel.TLabel",
+            font=("Segoe UI Semibold", 15),
+        )
         self.library_detail_title.pack(anchor="w", pady=(0, 8))
-        self.installment_tree = self._tree(right, ("installment", "score", "episodes", "nine"),
-            ("Installment", "Score", "Episodes", "9+ eps"), (160, 80, 80, 80))
-        self.installment_tree.bind("<<TreeviewSelect>>", lambda event: self._select_installment())
+
+        installment_row = ttk.Frame(right, style="Panel.TFrame")
+        installment_row.pack(fill="x")
+        ttk.Label(installment_row, text="Installment", style="PanelMuted.TLabel").pack(side="left")
+        self.installment_selector = ttk.Combobox(installment_row, state="readonly", width=34)
+        self.installment_selector.pack(side="left", padx=(8, 12))
+        self.installment_selector.bind("<<ComboboxSelected>>", self._select_installment)
+        self.installment_detail_meta = ttk.Label(
+            installment_row, text="", style="PanelMuted.TLabel",
+        )
+        self.installment_detail_meta.pack(side="left", fill="x", expand=True)
+
         self.detail_tabs = ttk.Notebook(right)
         self.detail_tabs.pack(fill="both", expand=True, pady=(10, 0))
         self.detail_texts: dict[str, tk.Text] = {}
-        for label, field in (("Review", "Review"), ("Music", "Music"), ("Arcs", "Arcs"),
-                             ("Scenes", "Favourite Scenes"), ("History", "History"), ("Ratings", "Ratings")):
+        for label, field in (
+            ("Review", "Review"), ("Music", "Music"), ("Arcs", "Arcs"),
+            ("Scenes", "Favourite Scenes"), ("History", "History"), ("Ratings", "Ratings"),
+        ):
             frame = ttk.Frame(self.detail_tabs, style="Panel.TFrame", padding=6)
             text = self._make_text(frame, height=8)
             text.pack(fill="both", expand=True)
@@ -335,7 +374,9 @@ class ReviewHelperApp(tk.Tk):
         for entry in matches[:2500]:
             score = entry["score"]
             self.library_tree.insert("", "end", iid=str(entry["title"]), values=(
-                entry["title"], f"{score:.2f}" if score is not None else "—", entry["status"], entry["installments"]))
+                entry["title"], f"{score:.2f}" if score is not None else "—",
+                entry["status"], entry["installments"],
+            ))
         self._set_status(f"Showing {len(matches):,} matching titles.")
 
     def _select_library_title(self) -> None:
@@ -346,36 +387,42 @@ class ReviewHelperApp(tk.Tk):
         self.current_library_title = title
         rows = self.database.get(title, [])
         self.library_detail_title.config(text=title)
-        for item in self.installment_tree.get_children():
-            self.installment_tree.delete(item)
-        for index, row in enumerate(rows):
-            score = core.parse_number(row.get("Score"))
-            self.installment_tree.insert("", "end", iid=str(index), values=(
-                row.get("Installment", ""), f"{score:.2f}" if score is not None else "—",
-                row.get("Episodes", ""), row.get("9+ Episodes", "")))
+        installments = [str(row.get("Installment", f"Installment {index + 1}"))
+                        for index, row in enumerate(rows)]
+        self.installment_selector.configure(values=installments)
         if rows:
-            self.installment_tree.selection_set("0")
+            self.installment_selector.current(0)
             self._select_installment()
 
-    def _select_installment(self) -> None:
-        selection = self.installment_tree.selection()
-        if not selection or not self.current_library_title:
+    def _select_installment(self, event=None) -> None:
+        if not self.current_library_title:
             return
-        index = int(selection[0])
+        index = self.installment_selector.current()
         rows = self.database.get(self.current_library_title, [])
-        if index >= len(rows):
+        if index < 0 or index >= len(rows):
             return
         row = rows[index]
-        for field, text in self.detail_texts.items():
-            text.configure(state="normal")
-            text.delete("1.0", "end")
-            text.insert("1.0", row.get(field, ""))
-            text.configure(state="disabled")
+        score = core.parse_number(row.get("Score"))
+        self.installment_detail_meta.config(
+            text=f'{row.get("Episodes", "—")} episodes · '
+                 f'{f"{score:.2f}/10" if score is not None else "No score"}'
+        )
+        for field, widget in self.detail_texts.items():
+            widget.configure(state="normal")
+            widget.delete("1.0", "end")
+            widget.insert("1.0", core.restore_escaped_newlines(row.get(field, "")))
+            widget.configure(state="disabled")
 
     def _make_text(self, parent: tk.Widget, height: int = 10, wrap: str = "word") -> tk.Text:
-        return tk.Text(parent, height=height, wrap=wrap, bg="#101a2a", fg=TEXT, insertbackground=TEXT,
-                       selectbackground=ACCENT_DARK, relief="flat", bd=0, padx=12, pady=10,
-                       font=("Cascadia Mono", 9), undo=True)
+        text = tk.Text(
+            parent, height=height, wrap=wrap, bg="#101a2a", fg=TEXT, insertbackground=TEXT,
+            selectbackground=ACCENT_DARK, relief="flat", bd=0, padx=12, pady=10,
+            font=("Cascadia Mono", 9), undo=True,
+        )
+        scrollbar = ttk.Scrollbar(parent, orient="vertical", command=text.yview)
+        scrollbar.pack(side="right", fill="y")
+        text.configure(yscrollcommand=scrollbar.set)
+        return text
 
     def _build_studio(self) -> None:
         self._page_intro("Review studio", "Write the review here. Draft fields autosave, and archive analysis updates while you type.")
