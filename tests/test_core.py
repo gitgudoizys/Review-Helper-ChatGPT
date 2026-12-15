@@ -101,6 +101,10 @@ class DatabaseTests(unittest.TestCase):
             core.music_average([{"Music": "Unworthy."}]),
             "Unworthy.\nComposers: Irrelevant.",
         )
+        self.assertEqual(
+            core.music_average([{"Music": "", "Music Worthy": True}], 10, "Composer"),
+            "0/10 worthy, or 0.00%.\nComposers: Composer",
+        )
 
     def test_episode_tags_and_template(self):
         data, mvps = core.parse_episode_tags("mvp1: Alice. Bob.\nasps1: main++-, wb+\nasps2: main-\n")
@@ -139,6 +143,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertIn("def _open_overall_arc_summary(self)", app_source)
         self.assertIn("Preliminary Aspects Table", app_source)
         self.assertIn("Overall music details…", app_source)
+        self.assertIn("live_analysis_tolerance = ttk.Spinbox", app_source)
         self.assertIn("def _update_average_music(self)", app_source)
 
     def test_scene_formatter(self):
