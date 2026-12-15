@@ -683,6 +683,7 @@ class ReviewHelperApp(tk.Tk):
                     if previous.get(field):
                         row[field] = previous[field]
         self.builder_rows = rows
+        self._update_average_music()
         self.builder_metadata = metadata
         self.builder_boundaries = boundaries
         self.builder_installment_types = types
@@ -719,11 +720,26 @@ class ReviewHelperApp(tk.Tk):
         row = self.builder_rows[self.builder_selection]
         self._studio_loading = True
         try:
+            self.studio_editors["Music"].configure(state="normal")
             for field, editor in self.studio_editors.items():
                 editor.delete("1.0", "end")
                 editor.insert("1.0", str(row.get(field, "")))
         finally:
             self._studio_loading = False
+        is_average = str(row.get("Installment", "")) == "Average"
+        music_value = str(row.get("Music", "")).strip()
+        is_worthy = bool(music_value and music_value.casefold() not in {
+            "unworthy", "unworthy.", "no information available.",
+        })
+        self.studio_music_worthy.set(is_worthy and not is_average)
+        if is_average:
+            self.studio_music_toggle.state(["disabled"])
+            self.studio_editors["Music"].configure(state="disabled")
+        else:
+            self.studio_music_toggle.state(["!disabled"])
+        self.arc_builder_button.configure(
+            text="Build overall arc summary…" if is_average else "Build arc ratings…"
+        )
         self._load_studio_history_state()
         if not self.studio_scene_title.get().strip():
             self.studio_scene_title.insert(0, self.studio_title.get().strip())
@@ -733,8 +749,14 @@ class ReviewHelperApp(tk.Tk):
         if not self.builder_rows or self.builder_selection >= len(self.builder_rows):
             return
         row = self.builder_rows[self.builder_selection]
+        is_average = str(row.get("Installment", "")) == "Average"
         for field, editor in self.studio_editors.items():
-            row[field] = editor.get("1.0", "end-1c").strip()
+            value = editor.get("1.0", "end-1c").strip()
+            if field == "Music" and not is_average and hasattr(self, "studio_music_worthy"):
+                value = value if self.studio_music_worthy.get() else "Unworthy."
+            row[field] = value
+        if not is_average:
+            self._update_average_music()
         if not silent:
             self._set_status(f"Saved fields for {row['Installment']}.")
 
@@ -751,6 +773,110 @@ class ReviewHelperApp(tk.Tk):
         if hasattr(self, "studio_history_entries") and self.studio_history_entries:
             self._save_studio_history_state()
         self._set_status("Review draft saved in the current session.")
+
+    def _update_average_music(self) -> None:
+        if not self.builder_rows:
+            return
+        average = next(
+            (row for row in self.builder_rows if str(row.get("Installment", "")).casefold() == "average"),
+            None,
+        )
+        if average is None:
+            return
+        try:
+            total = int(self.builder_music_total_tracks) if self.builder_music_total_tracks.strip() else None
+        except ValueError:
+            total = None
+        if total is not None and total <= 0:
+            total = None
+        installments = [
+            row for row in self.builder_rows
+            if str(row.get("Installment", "")).casefold() != "average"
+        ]
+        average["Music"] = core.music_average(
+            installments, total, self.builder_music_composers,
+        )
+        if (
+            self.builder_rows[self.builder_selection] is average
+            and hasattr(self, "studio_editors")
+            and "Music" in self.studio_editors
+        ):
+            editor = self.studio_editors["Music"]
+            editor.configure(state="normal")
+            editor.delete("1.0", "end")
+            editor.insert("1.0", str(average["Music"]))
+            editor.configure(state="disabled")
+
+    def _toggle_studio_music_worthy(self) -> None:
+        if not self.builder_rows or self.builder_selection >= len(self.builder_rows):
+            return
+        row = self.builder_rows[self.builder_selection]
+        if str(row.get("Installment", "")) == "Average":
+            self.studio_music_worthy.set(False)
+            return
+        editor = self.studio_editors["Music"]
+        if self.studio_music_worthy.get():
+            if editor.get("1.0", "end-1c").strip().casefold() in {"unworthy", "unworthy."}:
+                editor.delete("1.0", "end")
+        else:
+            editor.delete("1.0", "end")
+            row["Music"] = "Unworthy."
+        self._save_studio_fields(silent=True)
+        self._set_status(
+            f'Music marked {"worthy" if self.studio_music_worthy.get() else "unworthy"} '
+            f'for {row["Installment"]}.'
+        )
+
+    def _open_music_overall_dialog(self) -> None:
+        if not self.builder_rows:
+            messagebox.showinfo("No review draft", "Calculate the review table first.")
+            return
+        window = tk.Toplevel(self)
+        window.title("Overall music summary")
+        window.geometry("680x330")
+        window.minsize(560, 280)
+        window.transient(self)
+        window.grab_set()
+        panel = ttk.Frame(window, style="Panel.TFrame", padding=18)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(
+            panel, text="Overall OST / OP / ED summary",
+            style="Title.TLabel",
+        ).pack(anchor="w", pady=(0, 6))
+        ttk.Label(
+            panel,
+            text="Qualifying lines in installment Music fields are counted automatically. Enter the total number of openings, OSTs and endings, then add composer credits.",
+            style="PanelMuted.TLabel", wraplength=620, justify="left",
+        ).pack(anchor="w", pady=(0, 14))
+        ttk.Label(panel, text="Total music tracks across the series", style="PanelMuted.TLabel").pack(anchor="w")
+        total_entry = ttk.Entry(panel)
+        total_entry.pack(fill="x", pady=(4, 12))
+        total_entry.insert(0, self.builder_music_total_tracks)
+        ttk.Label(panel, text="Composers (include the installment / OST / OP / ED)", style="PanelMuted.TLabel").pack(anchor="w")
+        composer_entry = ttk.Entry(panel)
+        composer_entry.pack(fill="x", pady=(4, 16))
+        composer_entry.insert(0, self.builder_music_composers)
+        actions = ttk.Frame(panel, style="Panel.TFrame")
+        actions.pack(fill="x")
+        def apply() -> None:
+            total_text = total_entry.get().strip()
+            try:
+                total = int(total_text) if total_text else None
+                if total is not None and total <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Invalid track count", "Enter a positive whole number of total tracks.", parent=window)
+                return
+            self.builder_music_total_tracks = total_text
+            self.builder_music_composers = composer_entry.get().strip()
+            self._update_average_music()
+            window.destroy()
+            self._set_status("Overall music percentage and composer credits updated.")
+        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(
+            actions, text="Apply overall music details",
+            style="Accent.TButton", command=apply,
+        ).pack(side="right", padx=(0, 8))
 
     def _studio_editor_changed(self, event=None) -> None:
         self._save_studio_fields(silent=True)
