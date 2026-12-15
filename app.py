@@ -972,10 +972,20 @@ class ReviewHelperApp(tk.Tk):
         ):
             notebook.select(aspects_page)
 
+        match_controls = ttk.Frame(matches_page, style="Panel.TFrame")
+        match_controls.pack(fill="x", pady=(0, 8))
         ttk.Label(
-            matches_page, text="Archived category matches (double-click a title to open it in the Library).",
+            match_controls,
+            text="Match rule: same installment section + category, within score tolerance (±)",
             style="PanelMuted.TLabel",
-        ).pack(anchor="w", pady=(0, 8))
+        ).pack(side="left")
+        self.live_analysis_tolerance = ttk.Spinbox(
+            match_controls, from_=0, to=10, increment=0.5, width=6,
+        )
+        self.live_analysis_tolerance.set("1.0")
+        self.live_analysis_tolerance.pack(side="left", padx=(8, 0))
+        self.live_analysis_tolerance.bind("<KeyRelease>", lambda event: self._schedule_studio_analysis())
+        self.live_analysis_tolerance.bind("<FocusOut>", lambda event: self._refresh_studio_analysis())
         self.live_analysis_tree = self._tree(
             matches_page, ("item", "detail", "result"),
             ("Title / installment", "Category / range", "Comparison / totals"),
@@ -1076,12 +1086,18 @@ class ReviewHelperApp(tk.Tk):
             if not parsed:
                 self.live_analysis_var.set("Waiting for category scores. Use === Season 1 === and Main: 8.5 / 10.")
                 return
-            matches = core.find_similar_review_matches(self.database, review, tolerance=1.0)
+            try:
+                tolerance = max(0.0, float(self.live_analysis_tolerance.get()))
+            except (ValueError, tk.TclError):
+                tolerance = 1.0
+            matches = core.find_similar_review_matches(
+                self.database, review, tolerance=tolerance,
+            )
             titles = {str(item["title"]) for item in matches}
             self.live_analysis_var.set(
                 f'{sum(len(values) for values in parsed.values())} category scores detected. '
-                f'{len(matches)} close category matches across {len(titles)} archived titles (±1.0). '
-                "The whole archive is searched automatically."
+                f'{len(matches)} matching category scores across {len(titles)} archived titles '
+                f'(±{tolerance:g}). Matching requires the same section and category; widen the tolerance to see less similar scores.'
             )
             for index, match in enumerate(matches):
                 self.live_analysis_tree.insert("", "end", iid=f"match-{index}", values=(
