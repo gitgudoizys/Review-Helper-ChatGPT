@@ -291,7 +291,11 @@ def parse_episode_tags(text: str) -> tuple[dict[int, dict[str, tuple[int, int]]]
                 category = match.group(1).lower()
                 if category in SHORT_CATEGORIES:
                     marks = match.group(2)
-                    episode_data[number][category] = (marks.count("+"), marks.count("-"))
+                    previous_positive, previous_negative = episode_data[number].get(category, (0, 0))
+                    episode_data[number][category] = (
+                        previous_positive + marks.count("+"),
+                        previous_negative + marks.count("-"),
+                    )
             continue
         mvp_match = re.match(r"mvp\d+\s*:\s*(.*)", line, re.I)
         if mvp_match:
