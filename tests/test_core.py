@@ -49,6 +49,59 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(len(differences), 2)
         self.assertEqual(differences[0]["delta"], 0.5)
 
+    def test_legacy_review_syntax_and_escaped_line_breaks(self):
+        legacy = r"=== Season 1 ===\nMain - 5.0/10\nHumour: 7.5 / 10"
+        parsed = core.parse_review_categories(legacy)
+        self.assertEqual(parsed["Season 1"]["Main"], 5.0)
+        self.assertEqual(parsed["Season 1"]["Humor"], 7.5)
+        self.assertEqual(
+            core.restore_escaped_newlines(r"first line\nsecond line"),
+            "first line\nsecond line",
+        )
+        archive = {
+            "Legacy title": [{
+                "Installment": "Average",
+                "Review": legacy,
+                "Score": "6.0/10",
+            }]
+        }
+        new_review = "=== Season 1 ===\nMain: 5.5 / 10\nHumor: 8.0 / 10"
+        matches = core.find_similar_review_matches(archive, new_review, tolerance=1.0)
+        self.assertEqual(len(matches), 2)
+
+    def test_preliminary_aspects_table(self):
+        text = "asps1: main++-, wb+\nasps2: char--"
+        table = core.format_aspects_table(text, [0, 2], ["Season 1"])
+        self.assertIn("Season 1 (episodes 1–2)", table)
+        self.assertIn("asps1", table)
+        self.assertIn("OVR", table)
+        self.assertIn("2/1", table)
+
+    def test_arc_formatter_includes_preliminary_average_and_mvp_counts(self):
+        text = "mvp1: Alice. Bob.\nmvp2: Alice."
+        arc = core.format_arc_section(
+            "Opening Arc", 1, 2, 9.0, 8.25, "Alice", text, "A short review."
+        )
+        self.assertIn("9.00/10 (AVG: 8.25)", arc)
+        self.assertIn("Official MVP of the arc: Alice", arc)
+        self.assertIn("Alice: 2", arc)
+        self.assertIn("A short review.", arc)
+
+    def test_average_music_summary_and_composer_prompt_value(self):
+        rows = [
+            {"Installment": "Season 1", "Music": "Opening: Track A\nOST 1: Track B"},
+            {"Installment": "Season 2", "Music": "Unworthy."},
+        ]
+        result = core.music_average(rows, 5, "Composer Name (OST1)")
+        self.assertEqual(
+            result,
+            "2/5 worthy, or 40.00%.\nComposers: Composer Name (OST1)",
+        )
+        self.assertEqual(
+            core.music_average([{"Music": "Unworthy."}]),
+            "Unworthy.\nComposers: Irrelevant.",
+        )
+
     def test_episode_tags_and_template(self):
         data, mvps = core.parse_episode_tags("mvp1: Alice. Bob.\nasps1: main++-, wb+\nasps2: main-\n")
         self.assertEqual(data[1]["main"], (2, 1))
