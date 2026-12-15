@@ -476,12 +476,27 @@ def music_average(
 ) -> str:
     """Build the Average music cell from qualifying installment track lists."""
     worthy_count = 0
+    any_worthy = False
     for row in installment_rows:
         value = str(row.get("Music", "")).strip()
-        if not value or value.casefold() in {"unworthy.", "unworthy", "no information available."}:
+        explicit_status = row.get("Music Worthy")
+        is_worthy = (
+            bool(explicit_status)
+            if explicit_status is not None
+            else bool(value and value.casefold() not in {
+                "unworthy.", "unworthy", "no information available."
+            })
+        )
+        if not is_worthy:
             continue
-        worthy_count += sum(1 for line in value.splitlines() if line.strip())
-    if worthy_count == 0:
+        any_worthy = True
+        worthy_count += sum(
+            1 for line in value.splitlines()
+            if line.strip() and line.strip().casefold() not in {
+                "unworthy.", "unworthy", "worth checking out."
+            }
+        )
+    if not any_worthy:
         return "Unworthy.\nComposers: Irrelevant."
     composer_text = composers.strip() or "Not entered."
     if total_tracks is None or total_tracks <= 0:
