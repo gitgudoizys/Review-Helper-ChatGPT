@@ -388,9 +388,22 @@ class ReviewHelperApp(tk.Tk):
         self.studio_boundaries = self._studio_field(fields, "Boundaries", 2, "boundaries", "0, 12, 24", 18)
         self.studio_types = self._studio_field(fields, "Installment types", 3, "types", "Season, Season", 22)
         self.studio_overrides = self._studio_field(fields, "Final scores (optional)", 4, "overrides", "leave blank to use averages", 26)
-        for entry in (self.studio_scores, self.studio_boundaries, self.studio_types):
+        for entry in (self.studio_scores, self.studio_boundaries, self.studio_types, self.studio_overrides):
             entry.bind("<KeyRelease>", self._studio_inputs_changed, add="+")
-        self.studio_meta = ttk.Label(self.content, text="Paste episode scores and boundaries, then calculate once.", style="Muted.TLabel")
+        controls = ttk.Frame(form, style="Panel.TFrame")
+        controls.pack(fill="x", pady=(10, 0))
+        ttk.Button(
+            controls, text="Calculate & build review table",
+            style="Accent.TButton", command=self._generate_studio,
+        ).pack(side="left")
+        ttk.Label(
+            controls, text="Averages and installment breakdowns preview live as you edit the scores.",
+            style="PanelMuted.TLabel",
+        ).pack(side="left", padx=(12, 0))
+        self.studio_meta = ttk.Label(
+            self.content, text="Enter episode scores and installment boundaries to preview averages.",
+            style="Muted.TLabel",
+        )
         self.studio_meta.pack(anchor="w", pady=(0, 7))
 
         split = ttk.Panedwindow(self.content, orient="vertical")
@@ -555,11 +568,35 @@ class ReviewHelperApp(tk.Tk):
         ttk.Label(group, text=label, style="PanelMuted.TLabel").pack(anchor="w", pady=(0, 5))
         entry = ttk.Entry(group, width=width)
         entry.pack(fill="x")
+        entry._review_helper_placeholder = hint
         entry.insert(0, hint)
         entry.bind("<FocusIn>", lambda event, widget=entry, placeholder=hint:
                    widget.delete(0, "end") if widget.get() == placeholder else None)
         parent.columnconfigure(column, weight=1)
         return entry
+
+    @staticmethod
+    def _studio_entry_value(entry: ttk.Entry) -> str:
+        value = entry.get().strip()
+        placeholder = getattr(entry, "_review_helper_placeholder", None)
+        return "" if placeholder is not None and value == placeholder else value
+
+    def _studio_calculation(self):
+        """Build a side-effect-free preview from the current score inputs."""
+        score_text = self._studio_entry_value(self.studio_scores)
+        if not score_text:
+            return None
+        boundary_text = self._studio_entry_value(self.studio_boundaries)
+        if not boundary_text:
+            raise ValueError("Enter installment boundaries, starting at 0 and ending at the episode count.")
+        scores = parse_float_list(score_text)
+        boundaries = parse_int_list(boundary_text)
+        type_text = self._studio_entry_value(self.studio_types)
+        types = [item.strip() for item in type_text.split(",") if item.strip()] if type_text else []
+        override_text = self._studio_entry_value(self.studio_overrides)
+        overrides = parse_float_list(override_text) if override_text else []
+        rows, metadata = core.build_review_rows(scores, boundaries, types, overrides)
+        return rows, metadata, boundaries, types
 
     def _studio_inputs_changed(self, event=None) -> None:
         if self._studio_loading:
@@ -569,16 +606,16 @@ class ReviewHelperApp(tk.Tk):
             "boundaries": self.studio_boundaries.get(), "types": self.studio_types.get(),
             "overrides": self.studio_overrides.get(),
         }
+        self._schedule_studio_analysis()
 
     def _generate_studio(self) -> None:
         self._studio_inputs_changed()
+        self._save_studio_fields(silent=True)
         try:
-            scores = parse_float_list(self.studio_scores.get())
-            boundaries = parse_int_list(self.studio_boundaries.get())
-            types = [item.strip() for item in self.studio_types.get().split(",") if item.strip()]
-            override_text = self.studio_overrides.get().strip()
-            overrides = parse_float_list(override_text) if override_text and not override_text.startswith("leave blank") else []
-            rows, metadata = core.build_review_rows(scores, boundaries, types, overrides)
+            calculation = self._studio_calculation()
+            if calculation is None:
+                raise ValueError("Paste episode scores before calculating the review table.")
+            rows, metadata, boundaries, types = calculation
         except ValueError as error:
             messagebox.showerror("Check the input", str(error))
             return
@@ -597,16 +634,11 @@ class ReviewHelperApp(tk.Tk):
         self._populate_studio_tree()
         self.studio_tree.selection_set(str(self.builder_selection))
         self._select_studio_row()
-        self.studio_meta.config(text=(
-            f'{metadata["episode_count"]} episodes  ·  Episode-weighted average {metadata["weighted_average"]}/10  ·  '
-            f'9+ episodes {metadata["nine_plus"]} ({metadata["nine_plus_percent"]}%)  ·  '
-            f'Perfect 10s {metadata["ten"]} ({metadata["ten_percent"]}%)'
-        ))
         names = [str(row["Installment"]) for row in rows if row["Installment"] != "Average"]
         self.tag_season_filter.configure(values=("All installments", *names))
         self.tag_season_filter.set("All installments")
         self._refresh_studio_analysis()
-        self._set_status("Calculated. Reviews, tag analysis, scenes, and watch history are all part of this draft.")
+        self._set_status("Calculated. Reviews, tag analysis, scenes, and watch history are part of this draft.")
 
     def _populate_studio_tree(self) -> None:
         if not hasattr(self, "studio_tree") or not self.studio_tree.winfo_exists():
@@ -697,18 +729,48 @@ class ReviewHelperApp(tk.Tk):
         self._refresh_studio_analysis()
 
     def _refresh_studio_analysis(self, force_tags: bool = False) -> None:
+        self._analysis_after_id = None
         if not hasattr(self, "live_analysis_tree") or not self.live_analysis_tree.winfo_exists():
             return
         for item in self.live_analysis_tree.get_children():
             self.live_analysis_tree.delete(item)
-        if not self.builder_rows:
-            self.live_analysis_var.set("Calculate the table to see season analysis and archive matches.")
-            return
-        self._save_studio_fields(silent=True)
-        selected = self.builder_rows[self.builder_selection]
+
+        calculation = None
+        calculation_error = None
+        try:
+            calculation = self._studio_calculation()
+        except ValueError as error:
+            calculation_error = str(error)
+
+        preview_rows = preview_metadata = preview_boundaries = None
+        if calculation is not None:
+            preview_rows, preview_metadata, preview_boundaries, _ = calculation
+            self.studio_meta.config(
+                text=(
+                    f'Live preview · {preview_metadata["episode_count"]} episodes · '
+                    f'episode average {preview_metadata["weighted_average"]}/10 · '
+                    f'weighted installment score {preview_metadata["user_average"]}/10 · '
+                    f'9+ {preview_metadata["nine_plus"]} · perfect 10s {preview_metadata["ten"]}'
+                )
+            )
+        elif calculation_error:
+            self.studio_meta.config(text=f"Score preview unavailable: {calculation_error}")
+        else:
+            self.studio_meta.config(text="Enter episode scores and installment boundaries to preview averages.")
+
+        if self.builder_rows:
+            self._save_studio_fields(silent=True)
+            selected = self.builder_rows[min(self.builder_selection, len(self.builder_rows) - 1)]
+        else:
+            selected = None
+
         tab = self.studio_tabs.tab(self.studio_tabs.select(), "text") if self.studio_tabs.select() else "Review"
         show_tags = force_tags or tab == "Episode tags & MVPs"
-        if not show_tags and selected.get("Installment") == "Average" and tab == "Review":
+
+        if (
+            not show_tags and tab == "Review" and selected is not None
+            and selected.get("Installment") == "Average"
+        ):
             review = str(selected.get("Review", ""))
             parsed = core.parse_review_categories(review)
             if not parsed:
@@ -727,16 +789,57 @@ class ReviewHelperApp(tk.Tk):
                     f'{match["old"]:.2f} → {match["new"]:.2f} ({match["delta"]:+.2f})'))
             return
 
-        names = [str(row["Installment"]) for row in self.builder_rows if row["Installment"] != "Average"]
+        if not show_tags and tab == "Review" and selected is None:
+            if preview_rows is None:
+                self.live_analysis_var.set(
+                    calculation_error or "Enter episode scores and boundaries. Their installment averages will appear here."
+                )
+                return
+            self.live_analysis_var.set(
+                f'{preview_metadata["episode_count"]} episode scores · '
+                f'overall episode average {preview_metadata["weighted_average"]}/10 · '
+                f'weighted final score {preview_metadata["user_average"]}/10. '
+                "Press Calculate & build review table to create editable installment rows."
+            )
+            for index, row in enumerate(preview_rows):
+                self.live_analysis_tree.insert("", "end", iid=f"score-{index}", values=(
+                    row["Installment"], f'{row["Episodes"]} episodes',
+                    f'{row["Score"]} · raw average {row["Ratings"]}'
+                ))
+            return
+
+        # Use current valid boundaries for live ASPS analysis. If inputs are
+        # temporarily invalid while editing, retain the last built segments.
+        if preview_rows is not None:
+            segment_rows = preview_rows
+            segment_boundaries = preview_boundaries
+        elif self.builder_rows:
+            segment_rows = self.builder_rows
+            segment_boundaries = self.builder_boundaries
+        else:
+            self.live_analysis_var.set(
+                calculation_error or "Enter episode scores and boundaries before analysing ASPS markers."
+            )
+            return
+
+        names = [str(row["Installment"]) for row in segment_rows if row["Installment"] != "Average"]
+        if not segment_boundaries or len(segment_boundaries) != len(names) + 1:
+            self.live_analysis_var.set("The score boundaries do not match the installment rows. Check the boundary input.")
+            return
+
         tag_text = self.studio_tags_editor.get("1.0", "end-1c") if hasattr(self, "studio_tags_editor") else self.studio_tag_text
-        summaries = core.summarize_episode_tags_by_segments(tag_text, self.builder_boundaries, names)
+        summaries = core.summarize_episode_tags_by_segments(tag_text, segment_boundaries, names)
         chosen = self.tag_season_filter.get() if hasattr(self, "tag_season_filter") else "All installments"
         if chosen and chosen != "All installments":
             summaries = [summary for summary in summaries if summary["installment"] == chosen]
         if not any(summary["tagged_episodes"] or summary["mvps"] for summary in summaries):
-            self.live_analysis_var.set("Paste mvpN / aspsN lines in Episode tags & MVPs. Results are grouped by the installment boundaries above.")
+            self.live_analysis_var.set(
+                "Paste mvpN / aspsN lines in Episode tags & MVPs. Results are grouped using the current installment boundaries."
+            )
         else:
-            self.live_analysis_var.set("Per-installment totals. Category marks and MVP counts are separated by season, part, movie, or OVA.")
+            self.live_analysis_var.set(
+                "Per-installment totals. Category marks and MVP counts are separated by season, part, movie, or OVA."
+            )
         for index, summary in enumerate(summaries):
             category_bits = []
             for category, counts in summary["categories"].items():
