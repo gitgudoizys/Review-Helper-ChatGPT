@@ -61,6 +61,23 @@ class DatabaseTests(unittest.TestCase):
         data = "mvp1: Alice. Bob.\nmvp2: Alice.\nmvp3: Cara.\n"
         self.assertEqual(core.arc_mvp_summary(data, 1, 2), [("Alice", 2), ("Bob", 1)])
 
+    def test_repeated_asps_lines_accumulate_marks(self):
+        data, _ = core.parse_episode_tags(
+            "asps1: main++-, char+\nasps1: main-+, char--\n"
+        )
+        self.assertEqual(data[1]["main"], (3, 2))
+        self.assertEqual(data[1]["char"], (1, 2))
+        summaries = core.summarize_episode_tags_by_segments(
+            "asps1: main++-\nasps1: main-+\n", [0, 1], ["Season 1"]
+        )
+        self.assertEqual(summaries[0]["categories"]["main"], [3, 2])
+
+    def test_review_studio_calculation_action_is_wired(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        self.assertIn('text="Calculate & build review table"', app_source)
+        self.assertIn("command=self._generate_studio", app_source)
+        self.assertIn("def _studio_calculation(self):", app_source)
+
     def test_scene_formatter(self):
         full, grouped, overall = core.format_favourite_scenes(
             "Example", "s1e1 - 13:47 {X}, s1p1e2 - 10:00 {A+}, ova1e1 - 02:10 {B}"
