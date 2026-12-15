@@ -135,11 +135,11 @@ class DatabaseTests(unittest.TestCase):
         app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
         self.assertIn('text="Open Live Analysis…"', app_source)
         self.assertIn('text="Build arc ratings…"', app_source)
-        self.assertIn("def _open_arc_builder(self):", app_source)
-        self.assertIn("def _open_overall_arc_summary(self):", app_source)
+        self.assertIn("def _open_arc_builder(self)", app_source)
+        self.assertIn("def _open_overall_arc_summary(self)", app_source)
         self.assertIn("Preliminary Aspects Table", app_source)
         self.assertIn("Overall music details…", app_source)
-        self.assertIn("def _update_average_music(self):", app_source)
+        self.assertIn("def _update_average_music(self)", app_source)
 
     def test_scene_formatter(self):
         full, grouped, overall = core.format_favourite_scenes(
