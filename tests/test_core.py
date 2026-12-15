@@ -186,13 +186,13 @@ class DatabaseTests(unittest.TestCase):
 
     def test_review_studio_calculation_action_is_wired(self):
         app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
-        self.assertIn('text="Calculate & build review table"', app_source)
+        self.assertIn('text="Create / Update Table"', app_source)
         self.assertIn("command=self._generate_studio", app_source)
         self.assertIn("def _studio_calculation(self):", app_source)
 
     def test_review_studio_restores_guided_workflows_and_separate_analysis(self):
         app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
-        self.assertIn('text="Open Live Analysis…"', app_source)
+        self.assertIn('text="Live Analysis…"', app_source)
         self.assertIn('text="Build arc ratings…"', app_source)
         self.assertIn("def _open_arc_builder(self)", app_source)
         self.assertIn("def _open_overall_arc_summary(self)", app_source)
