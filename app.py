@@ -443,6 +443,9 @@ class ReviewHelperApp(tk.Tk):
             controls, text="Calculate & build review table",
             style="Accent.TButton", command=self._generate_studio,
         ).pack(side="left")
+        ttk.Button(
+            controls, text="Open Live Analysis…", command=self._show_live_analysis,
+        ).pack(side="left", padx=(8, 0))
         ttk.Label(
             controls, text="Averages and installment breakdowns preview live as you edit the scores.",
             style="PanelMuted.TLabel",
@@ -456,7 +459,7 @@ class ReviewHelperApp(tk.Tk):
         split = ttk.Panedwindow(self.content, orient="vertical")
         split.pack(fill="both", expand=True)
         upper = ttk.Frame(split, style="Panel.TFrame", padding=9)
-        lower = ttk.Panedwindow(split, orient="horizontal")
+        lower = ttk.Frame(split, style="Panel.TFrame", padding=8)
         split.add(upper, weight=2)
         split.add(lower, weight=5)
         self.studio_tree = self._tree(
@@ -466,11 +469,7 @@ class ReviewHelperApp(tk.Tk):
         )
         self.studio_tree.bind("<<TreeviewSelect>>", lambda event: self._select_studio_row())
 
-        left = ttk.Frame(lower, style="Panel.TFrame", padding=8)
-        right = ttk.Frame(lower, style="Panel.TFrame", padding=12)
-        lower.add(left, weight=7)
-        lower.add(right, weight=4)
-        self.studio_tabs = ttk.Notebook(left)
+        self.studio_tabs = ttk.Notebook(lower)
         self.studio_tabs.pack(fill="both", expand=True)
         self.studio_tabs.bind("<<NotebookTabChanged>>", self._studio_tab_changed)
 
@@ -514,10 +513,30 @@ class ReviewHelperApp(tk.Tk):
         arcs_frame = ttk.Frame(music_split, style="Panel.TFrame")
         music_split.add(music_frame, weight=1)
         music_split.add(arcs_frame, weight=1)
-        ttk.Label(music_frame, text="Music", style="PanelMuted.TLabel").pack(anchor="w", pady=(0, 5))
+        music_controls = ttk.Frame(music_frame, style="Panel.TFrame")
+        music_controls.pack(fill="x", pady=(0, 5))
+        ttk.Label(music_controls, text="Music", style="PanelMuted.TLabel").pack(side="left")
+        self.studio_music_worthy = tk.BooleanVar(value=False)
+        self.studio_music_toggle = ttk.Checkbutton(
+            music_controls, text="Worth checking out",
+            variable=self.studio_music_worthy, command=self._toggle_studio_music_worthy,
+        )
+        self.studio_music_toggle.pack(side="left", padx=(12, 0))
+        ttk.Button(
+            music_controls, text="Overall music details…",
+            command=self._open_music_overall_dialog,
+        ).pack(side="right")
         self.studio_editors["Music"] = self._make_text(music_frame, height=12)
         self.studio_editors["Music"].pack(fill="both", expand=True)
-        ttk.Label(arcs_frame, text="Arcs / MVP notes", style="PanelMuted.TLabel").pack(anchor="w", pady=(0, 5))
+
+        arc_controls = ttk.Frame(arcs_frame, style="Panel.TFrame")
+        arc_controls.pack(fill="x", pady=(0, 5))
+        ttk.Label(arc_controls, text="Arc ratings / MVPs", style="PanelMuted.TLabel").pack(side="left")
+        self.arc_builder_button = ttk.Button(
+            arc_controls, text="Build arc ratings…", style="Accent.TButton",
+            command=self._open_arc_builder,
+        )
+        self.arc_builder_button.pack(side="right")
         self.studio_editors["Arcs"] = self._make_text(arcs_frame, height=12)
         self.studio_editors["Arcs"].pack(fill="both", expand=True)
         for field in ("Music", "Arcs"):
@@ -572,16 +591,6 @@ class ReviewHelperApp(tk.Tk):
         self.studio_history_output = self._make_text(history_page, height=4)
         self.studio_history_output.pack(fill="x", pady=(8, 0))
         self.studio_history_output.configure(state="disabled")
-
-        ttk.Label(right, text="LIVE ANALYSIS", style="PanelMuted.TLabel", font=("Segoe UI Semibold", 9)).pack(anchor="w")
-        self.live_analysis_var = tk.StringVar(value="Calculate the table to begin.")
-        ttk.Label(right, textvariable=self.live_analysis_var, style="Panel.TLabel", wraplength=360, justify="left").pack(anchor="w", pady=(5, 10))
-        self.live_analysis_tree = self._tree(
-            right, ("item", "detail", "result"),
-            ("Title / season", "Category / range", "Comparison / totals"),
-            (150, 150, 180),
-        )
-        self.live_analysis_tree.bind("<Double-1>", self._open_live_match)
 
         buttons = ttk.Frame(self.content)
         buttons.pack(fill="x", pady=(8, 0))
