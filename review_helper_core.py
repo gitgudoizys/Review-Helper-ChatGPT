@@ -404,6 +404,93 @@ def _format_count(plus: int, minus: int) -> str:
     return f"{plus}/{minus}"
 
 
+def build_aspects_table_rows(
+    text: str,
+    boundaries: Sequence[int],
+    installment_names: Sequence[str],
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Return display-ready ASPS rows for a real multi-column table widget.
+
+    Each tuple contains a row tag (section, episode, or total) and one value
+    for Episode plus each SHORT_CATEGORIES column. Every episode in the
+    installment range is shown, including episodes without any marks.
+    """
+    points = [int(point) for point in boundaries]
+    if len(points) != len(installment_names) + 1 or not points:
+        return []
+    episode_data, _ = parse_episode_tags(text)
+    rows: list[tuple[str, tuple[str, ...]]] = []
+    for index, name in enumerate(installment_names):
+        first_episode, last_episode = points[index] + 1, points[index + 1]
+        rows.append((
+            "section",
+            (f"{name} · episodes {first_episode}–{last_episode}", *("" for _ in SHORT_CATEGORIES)),
+        ))
+        totals = {category: [0, 0] for category in SHORT_CATEGORIES}
+        for episode in range(first_episode, last_episode + 1):
+            values = episode_data.get(episode, {})
+            cells = []
+            for category in SHORT_CATEGORIES:
+                positive, negative = values.get(category, (0, 0))
+                totals[category][0] += positive
+                totals[category][1] += negative
+                cells.append(_format_count(positive, negative))
+            rows.append(("episode", (f"asps{episode}", *cells)))
+        rows.append((
+            "total",
+            ("OVR", *(_format_count(*totals[category]) for category in SHORT_CATEGORIES)),
+        ))
+    return rows
+
+
+def extract_episode_tags_from_reviews(review_texts: Sequence[str]) -> str:
+    """Extract aspsN and mvpN markers embedded in installment review drafts.
+
+    The Review tab is the source of truth. Markers are gathered across all
+    installment reviews, sorted by global episode number, and emitted as
+    aspsN then mvpN lines so analysis and Arc prompts need no second paste.
+    """
+    by_episode: dict[int, dict[str, list[str]]] = defaultdict(lambda: {"asps": [], "mvp": []})
+    marker_re = re.compile(r"^\s*(asps|mvp)\s*(\d+)\s*:\s*(.*)$", re.I)
+    for review in review_texts:
+        normalized = restore_escaped_newlines(review)
+        for line in normalized.splitlines():
+            match = marker_re.match(line)
+            if not match:
+                continue
+            kind = match.group(1).casefold()
+            episode = int(match.group(2))
+            content = match.group(3).strip()
+            by_episode[episode][kind].append(f"{kind}{episode}: {content}")
+    output: list[str] = []
+    for episode in sorted(by_episode):
+        output.extend(by_episode[episode]["asps"])
+        output.extend(by_episode[episode]["mvp"])
+    return "\n".join(output)
+
+
+def format_favourite_scenes_unified(scenes_text: str) -> str:
+    """Format a multi-season scene list as one compact, season-aware value."""
+    entries = [
+        part.strip()
+        for part in re.split(r",\s*(?=(?:s|ova|mov)\d)", scenes_text.strip(), flags=re.I)
+        if part.strip()
+    ]
+    formatted: list[str] = []
+    pattern = re.compile(
+        r"(s\d+(?:p\d+)?e\d+|ova\d+e\d+|mov\d+e\d+)\s*-\s*(\d{1,2}:\d{2})\s*\{([^{}]+)\}",
+        re.I,
+    )
+    for entry in entries:
+        match = pattern.fullmatch(entry)
+        if not match:
+            raise ValueError(f"Could not parse scene entry: {entry}")
+        formatted.append(
+            f"{match.group(1).lower()} - {match.group(2)} {{{match.group(3).strip()}}}"
+        )
+    return ", ".join(formatted)
+
+
 def format_aspects_table(
     text: str,
     boundaries: Sequence[int],
