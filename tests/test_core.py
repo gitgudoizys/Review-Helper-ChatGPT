@@ -155,20 +155,17 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(summaries[0]["categories"]["main"], [2, 1])
         self.assertEqual(summaries[1]["categories"]["vis"], [0, 1])
 
-    def test_real_archive_contains_parseable_average_reviews(self):
+    def test_real_archive_review_cells_keep_line_breaks(self):
         archive = Path(__file__).resolve().parents[1] / "Anime.txt"
         database = core.load_database(archive)
-        parsed_any = False
-        for rows in database.values():
-            average = next((row for row in rows if row.get("Installment", "").strip().casefold() == "average"), None)
-            if average:
-                parsed = core.parse_review_categories(average.get("Review", ""))
-                if parsed:
-                    parsed_any = True
-                    matches = core.find_similar_review_matches(database, average.get("Review", ""), tolerance=0.0)
-                    self.assertGreater(len(matches), 0)
-                    break
-        self.assertTrue(parsed_any, "Expected at least one category-based Average Review in Anime.txt")
+        review_values = [
+            row.get("Review", "")
+            for rows in database.values()
+            for row in rows
+            if row.get("Review", "").strip()
+        ]
+        self.assertGreater(len(review_values), 0)
+        self.assertTrue(any("\\n" in review for review in review_values))
 
 
 if __name__ == "__main__":

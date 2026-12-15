@@ -116,7 +116,7 @@ def parse_database_text(text: str) -> dict[str, list[dict[str, str]]]:
                 value = cells[i].strip()
                 if value:
                     old = current.get(key, "").rstrip()
-                    current[key] = f"{old} {value}".strip() if old else value
+                    current[key] = f"{old}\\n{value}".strip() if old else value
 
     finish_title()
     return database
@@ -181,28 +181,36 @@ def find_shows_by_score(database: dict[str, list[dict[str, str]]],
 
 
 def parse_review_categories(text: str) -> dict[str, dict[str, float]]:
-    sections: dict[str, dict[str, float]] = {}
-    current = "Overall"
-    sections[current] = {}
-    season_re = re.compile(r"^===\s*(Season|Movie|OVA)\s+(\d+).*?===$", re.I)
-    category_re = re.compile(
-        r"^(" + "|".join(re.escape(cat) for cat in CATEGORIES) + r"):\s*([\d.]+)\s*(?:/\s*10)?",
+    """Read category ratings from review text, including table cells flattened by
+    old exports. A category is identified by its exact label followed by x/10;
+    headings determine its Season/Movie/OVA bucket.
+    """
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    heading_re = re.compile(r"===\s*(Season|Movie|OVA)\s+(\d+)(?:\s+Part\s+\d+)?[^=]*===", re.I)
+    categories = sorted(CATEGORIES, key=len, reverse=True)
+    score_re = re.compile(
+        r"(?<![A-Za-z])(?P<category>" + "|".join(re.escape(cat) for cat in categories) +
+        r")\s*:\s*(?P<score>\d+(?:\.\d+)?)\s*/\s*10\b",
         re.I,
     )
-    for line in text.splitlines():
-        line = line.strip()
-        season = season_re.match(line)
-        if season:
-            current = f"{season.group(1).title()} {season.group(2)}"
-            sections.setdefault(current, {})
-            continue
-        match = category_re.match(line)
-        if match:
-            canonical = next((cat for cat in CATEGORIES if cat.casefold() == match.group(1).casefold()), match.group(1))
-            value = parse_number(match.group(2))
-            if value is not None:
-                sections.setdefault(current, {})[canonical] = value
-    return {name: values for name, values in sections.items() if values}
+    headings = list(heading_re.finditer(normalized))
+    sections: dict[str, dict[str, float]] = {}
+    for match in score_re.finditer(normalized):
+        heading = None
+        for candidate in reversed(headings):
+            if candidate.start() <= match.start():
+                heading = candidate
+                break
+        if heading:
+            section = f"{heading.group(1).title()} {heading.group(2)}"
+        else:
+            section = "Overall"
+        canonical = next(
+            (category for category in CATEGORIES if category.casefold() == match.group("category").casefold()),
+            match.group("category"),
+        )
+        sections.setdefault(section, {})[canonical] = float(match.group("score"))
+    return sections
 
 
 def compare_review_categories(old_review: str, new_review: str,
@@ -223,6 +231,50 @@ def compare_review_categories(old_review: str, new_review: str,
                 })
     return differences
 
+
+def find_similar_review_matches(
+    database: dict[str, list[dict[str, str]]],
+    new_review: str,
+    tolerance: float = 1.0,
+    exclude_title: str | None = None,
+) -> list[dict[str, object]]:
+    """Search every Average review and return all category matches within tolerance."""
+    new_scores = parse_review_categories(new_review)
+    if not new_scores:
+        return []
+    matches: list[dict[str, object]] = []
+    for title, rows in database.items():
+        if exclude_title and title.casefold() == exclude_title.casefold():
+            continue
+        average = next(
+            (row for row in rows if row.get("Installment", "").strip().casefold() == "average"),
+            None,
+        )
+        if not average:
+            continue
+        old_scores = parse_review_categories(average.get("Review", ""))
+        for section, categories in new_scores.items():
+            for category, new_score in categories.items():
+                old_score = old_scores.get(section, {}).get(category)
+                if old_score is None:
+                    continue
+                delta = round(new_score - old_score, 2)
+                if abs(delta) <= tolerance:
+                    matches.append({
+                        "title": title,
+                        "section": section,
+                        "category": category,
+                        "old": old_score,
+                        "new": new_score,
+                        "delta": delta,
+                    })
+    matches.sort(key=lambda row: (
+        str(row["title"]).casefold(),
+        str(row["section"]),
+        abs(float(row["delta"])),
+        str(row["category"]),
+    ))
+    return matches
 
 def parse_episode_tags(text: str) -> tuple[dict[int, dict[str, tuple[int, int]]], Counter[str]]:
     episode_data: dict[int, dict[str, tuple[int, int]]] = defaultdict(dict)
@@ -245,6 +297,52 @@ def parse_episode_tags(text: str) -> tuple[dict[int, dict[str, tuple[int, int]]]
         if mvp_match:
             mvp_counts.update(name.strip() for name in mvp_match.group(1).split(".") if name.strip())
     return dict(episode_data), mvp_counts
+
+
+def summarize_episode_tags_by_segments(
+    text: str,
+    boundaries: Sequence[int],
+    installment_names: Sequence[str],
+) -> list[dict[str, object]]:
+    """Aggregate aspsN tags and mvpN names independently for each installment.
+
+    Boundaries use the score-builder convention (0, cumulative episode counts).
+    Episode tags are one-based and therefore map to range start+1 .. end.
+    """
+    points = [int(point) for point in boundaries]
+    if len(points) != len(installment_names) + 1 or not points:
+        return []
+    episode_data, _ = parse_episode_tags(text)
+    mvp_by_episode: dict[int, list[str]] = defaultdict(list)
+    for line in text.splitlines():
+        match = re.match(r"\s*mvp(\d+)\s*:\s*(.*)", line, re.I)
+        if match:
+            mvp_by_episode[int(match.group(1))].extend(
+                name.strip() for name in match.group(2).split(".") if name.strip()
+            )
+    result: list[dict[str, object]] = []
+    for index, name in enumerate(installment_names):
+        first_episode = points[index] + 1
+        last_episode = points[index + 1]
+        category_totals = {category: [0, 0] for category in SHORT_CATEGORIES}
+        tagged_episodes = 0
+        mvps: Counter[str] = Counter()
+        for episode in range(first_episode, last_episode + 1):
+            values = episode_data.get(episode, {})
+            if values:
+                tagged_episodes += 1
+            for category, (positive, negative) in values.items():
+                category_totals[category][0] += positive
+                category_totals[category][1] += negative
+            mvps.update(mvp_by_episode.get(episode, []))
+        result.append({
+            "installment": name,
+            "range": (first_episode, last_episode),
+            "tagged_episodes": tagged_episodes,
+            "categories": category_totals,
+            "mvps": mvps,
+        })
+    return result
 
 
 def arc_mvp_summary(text: str, start_episode: int, end_episode: int, limit: int = 5) -> list[tuple[str, int]]:

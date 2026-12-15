@@ -1,6 +1,6 @@
 # Review Helper — Modern Desktop Edition
 
-A new desktop interface for the existing Review Helper project. The original
+An additive desktop interface for the existing Review Helper project. The original
 `TableAnimeFormatting.py` CLI and the existing `Anime.txt` / `listexample.txt` files are kept intact.
 
 ## Run
@@ -28,19 +28,22 @@ On Linux, install the system Tk package if it is missing (for example,
 - **Overview** — archive totals, average scores, dropped-title count, a rating
   distribution chart, and highest-rated titles.
 - **Library** — search titles and inspect each installment's score, ratings,
-  arcs, music, favourite scenes, full review, and watch history. Search supports
-  Japanese text as well as Latin text.
-- **Review Studio** — paste episode scores, enter installment boundaries and
-  types, calculate episode-weighted statistics, add reviews/music/arcs/scenes/
-  history, export a table, or append a new `NAME:` record to the
-  selected database.
+  arcs, music, favourite scenes, full review, and watch history. Wrapped table
+  continuations are kept as line breaks so multi-paragraph reviews remain readable.
+- **Review Studio** — the main guided review workflow. Paste episode scores and
+  installment boundaries, then work on reviews, episode tags/MVPs, music, arcs,
+  favourite scenes, and watch history in one place. Draft content is kept when
+  navigating to another workspace and back. Episode tags and MVP totals are
+  grouped by each installment boundary; Average Review category scores trigger
+  an automatic search across the whole archive while you type. Close matches
+  appear beside the review editor. Export the fixed-width table or append it
+  using the existing `NAME:` / `RATING:` text format.
 - **Music & Files** — format YouTube, Spotify, and Fandom track lists; rename
   music files in Solo Mission or Co-op Replay mode; rename video/subtitle files.
   Every rename is previewed first. Existing destinations are never overwritten.
-- **Review Tools** — generate the familiar `aspsN` / `mvpN` template,
-  summarize episode category tags and MVP counts, compare category scores
-  in a new Average Review against the stored review, and calculate
-  bingeability/rewatchability.
+- **Review Tools** — standalone review-template generator. Scene formatting,
+  episode-tag analysis, review matching, and watch-history calculations are
+  embedded in Review Studio because they populate the review being created.
 
 ## Data compatibility
 
@@ -58,7 +61,9 @@ unchanged in this branch, so its existing procedural CLI workflows remain
 available. The desktop app is additive and does not import or execute the CLI
 at startup.
 
-The regression suite also parses the included Anime.txt archive and listexample.txt track sample, alongside synthetic Unicode/table fixtures.
+The regression suite checks the included Anime.txt archive and listexample.txt
+track sample alongside synthetic Unicode/table, category-comparison, and
+season-aware episode-tag fixtures.
 
 ## Safety notes
 
