@@ -644,7 +644,7 @@ def format_favourite_scenes(show_name: str, scenes_text: str) -> tuple[str, dict
 def review_template(start_episode: int, episode_count: int) -> str:
     lines: list[str] = []
     for episode in range(start_episode, start_episode + episode_count):
-        lines.extend([f"{{{episode - start_episode + 1}}}", f"mvp{episode}: ", f"asps{episode}: "])
+        lines.extend([f"{{{episode - start_episode + 1}}}", f"asps{episode}: ", f"mvp{episode}: "])
     lines.extend(["", "|| Average Review Format ||", "=== Season 1 ==="])
     lines.extend(f"{category}: " for category in CATEGORIES)
     return "\n".join(lines)
