@@ -131,6 +131,16 @@ class DatabaseTests(unittest.TestCase):
         self.assertIn("command=self._generate_studio", app_source)
         self.assertIn("def _studio_calculation(self):", app_source)
 
+    def test_review_studio_restores_guided_workflows_and_separate_analysis(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        self.assertIn('text="Open Live Analysis…"', app_source)
+        self.assertIn('text="Build arc ratings…"', app_source)
+        self.assertIn("def _open_arc_builder(self):", app_source)
+        self.assertIn("def _open_overall_arc_summary(self):", app_source)
+        self.assertIn("Preliminary Aspects Table", app_source)
+        self.assertIn("Overall music details…", app_source)
+        self.assertIn("def _update_average_music(self):", app_source)
+
     def test_scene_formatter(self):
         full, grouped, overall = core.format_favourite_scenes(
             "Example", "s1e1 - 13:47 {X}, s1p1e2 - 10:00 {A+}, ova1e1 - 02:10 {B}"
